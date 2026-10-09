@@ -10,6 +10,7 @@ import { courseRouter } from './routes/courseRoutes.js';
 import { lessonRouter } from './routes/lessonRoutes.js';
 import { quizRouter } from './routes/quizRoutes.js';
 import { progressRouter } from './routes/progressRoutes.js';
+import { aiRouter } from './routes/aiRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { generalRateLimiter } from './middlewares/rateLimiter.js';
 import { checkDatabaseConnection } from './lib/prisma.js';
@@ -81,6 +82,10 @@ app.use('/api/v1/quizzes', quizRouter);
 // Student Progress & Employability Analytics Endpoints
 app.use('/api/progress', progressRouter);
 app.use('/api/v1/progress', progressRouter);
+
+// AI-Assisted Academic Support Endpoints
+app.use('/api/ai', aiRouter);
+app.use('/api/v1/ai', aiRouter);
 
 // Health Check Endpoint (Versioned REST API)
 app.get('/api/v1/health', async (_req: Request, res: Response) => {
