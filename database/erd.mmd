@@ -1,0 +1,184 @@
+erDiagram
+    User ||--o{ Course : "instructs"
+    User ||--o{ Enrollment : "enrolls"
+    User ||--o{ LessonProgress : "tracks"
+    User ||--o{ QuizAttempt : "attempts"
+    User ||--o{ AIConversation : "participates"
+    User ||--o{ Notification : "receives"
+    User ||--o{ AuditLog : "initiates"
+
+    Programme ||--o{ Course : "contains"
+
+    Course ||--|{ Module : "structures"
+    Course ||--o{ Enrollment : "has_students"
+    Course ||--o{ Quiz : "evaluates_via"
+    Course ||--o{ AIConversation : "provides_context_for"
+
+    Module ||--|{ Lesson : "contains"
+
+    Lesson ||--o{ LessonProgress : "recorded_for"
+
+    Quiz ||--|{ Question : "contains"
+    Quiz ||--o{ QuizAttempt : "evaluated_by"
+
+    Question ||--o{ QuizAnswer : "answered_in"
+
+    QuizAttempt ||--|{ QuizAnswer : "submits"
+
+    AIConversation ||--|{ AIMessage : "consists_of"
+
+    User {
+        string id PK
+        string name
+        string email UK
+        string passwordHash
+        Role role
+        AccountStatus accountStatus
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    Programme {
+        string id PK
+        string title
+        string description
+        ProgrammeType programmeType
+        ProgrammeStatus status
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    Course {
+        string id PK
+        string title
+        string description
+        string programmeId FK
+        string instructorId FK
+        PublicationStatus publicationStatus
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    Enrollment {
+        string id PK
+        string userId FK
+        string courseId FK
+        EnrollmentStatus status
+        datetime enrolledAt
+        datetime completedAt
+    }
+
+    Module {
+        string id PK
+        string courseId FK
+        string title
+        string description
+        int ordering
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    Lesson {
+        string id PK
+        string moduleId FK
+        string title
+        ContentType contentType
+        string contentRef
+        int ordering
+        PublicationStatus publicationStatus
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    LessonProgress {
+        string id PK
+        string userId FK
+        string lessonId FK
+        boolean isCompleted
+        datetime completedAt
+        datetime updatedAt
+    }
+
+    Quiz {
+        string id PK
+        string courseId FK
+        string title
+        string instructions
+        int timeLimitMinutes
+        int maxAttempts
+        PublicationStatus publicationStatus
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    Question {
+        string id PK
+        string quizId FK
+        QuestionType questionType
+        string questionText
+        int marks
+        int ordering
+        json answerConfig
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    QuizAttempt {
+        string id PK
+        string quizId FK
+        string studentId FK
+        int attemptNumber
+        AttemptStatus status
+        float score
+        float maxScore
+        float percentage
+        datetime startedAt
+        datetime submittedAt
+    }
+
+    QuizAnswer {
+        string id PK
+        string attemptId FK
+        string questionId FK
+        json submittedAnswer
+        float awardedMarks
+        string feedback
+        datetime createdAt
+    }
+
+    AIConversation {
+        string id PK
+        string userId FK
+        string courseId FK
+        string title
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    AIMessage {
+        string id PK
+        string conversationId FK
+        AIRole role
+        string content
+        datetime createdAt
+    }
+
+    Notification {
+        string id PK
+        string recipientId FK
+        NotificationType type
+        string title
+        string content
+        boolean isRead
+        datetime createdAt
+    }
+
+    AuditLog {
+        string id PK
+        string actorId FK
+        string action
+        string entityType
+        string entityId
+        json metadata
+        datetime createdAt
+    }

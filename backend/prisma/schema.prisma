@@ -1,0 +1,402 @@
+// Prisma Schema for TGL AI-Powered LMS
+// Employability Skills Development Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------------------------------------------
+// Database Enums
+// -------------------------------------------------------------
+
+enum Role {
+  STUDENT
+  INSTRUCTOR
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum ProgrammeType {
+  ESDP
+  CORPORATE
+  GOVERNMENT
+  PROFESSIONAL
+}
+
+enum ProgrammeStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum PublicationStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  DROPPED
+}
+
+enum ContentType {
+  VIDEO
+  DOCUMENT
+  ARTICLE
+  LINK
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  SINGLE_CHOICE
+  SHORT_ANSWER
+  TRUE_FALSE
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EVALUATED
+  TIMED_OUT
+}
+
+enum AIRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum NotificationType {
+  SYSTEM
+  COURSE
+  QUIZ
+  ANNOUNCEMENT
+}
+
+// -------------------------------------------------------------
+// 1. User Model
+// -------------------------------------------------------------
+
+model User {
+  id            String        @id @default(uuid())
+  name          String
+  email         String        @unique
+  passwordHash  String
+  role          Role          @default(STUDENT)
+  accountStatus AccountStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  authoredCourses Course[]         @relation("InstructorCourses")
+  enrollments     Enrollment[]
+  lessonProgress  LessonProgress[]
+  quizAttempts    QuizAttempt[]
+  aiConversations AIConversation[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+
+  @@index([email])
+  @@index([role])
+}
+
+// -------------------------------------------------------------
+// 2. Programme Model
+// -------------------------------------------------------------
+
+model Programme {
+  id            String          @id @default(uuid())
+  title         String
+  description   String
+  programmeType ProgrammeType
+  status        ProgrammeStatus @default(ACTIVE)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  courses Course[]
+
+  @@index([status])
+  @@index([programmeType])
+}
+
+// -------------------------------------------------------------
+// 3. Course Model
+// -------------------------------------------------------------
+
+model Course {
+  id                String            @id @default(uuid())
+  title             String
+  description       String
+  programmeId       String?
+  programme         Programme?        @relation(fields: [programmeId], references: [id], onDelete: SetNull)
+  instructorId      String
+  instructor        User              @relation("InstructorCourses", fields: [instructorId], references: [id], onDelete: Restrict)
+  publicationStatus PublicationStatus @default(DRAFT)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  modules         Module[]
+  enrollments     Enrollment[]
+  quizzes         Quiz[]
+  aiConversations AIConversation[]
+
+  @@index([programmeId])
+  @@index([instructorId])
+  @@index([publicationStatus])
+}
+
+// -------------------------------------------------------------
+// 4. Enrollment Model
+// -------------------------------------------------------------
+
+model Enrollment {
+  id          String           @id @default(uuid())
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId    String
+  course      Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  enrolledAt  DateTime         @default(now())
+  status      EnrollmentStatus @default(ACTIVE)
+  completedAt DateTime?
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([courseId])
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// 5. Module Model
+// -------------------------------------------------------------
+
+model Module {
+  id          String   @id @default(uuid())
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  ordering    Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  lessons Lesson[]
+
+  @@unique([courseId, ordering])
+  @@index([courseId])
+}
+
+// -------------------------------------------------------------
+// 6. Lesson Model
+// -------------------------------------------------------------
+
+model Lesson {
+  id                String            @id @default(uuid())
+  moduleId          String
+  module            Module            @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title             String
+  contentType       ContentType
+  contentRef        String
+  ordering          Int
+  publicationStatus PublicationStatus @default(PUBLISHED)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  progressRecords LessonProgress[]
+
+  @@unique([moduleId, ordering])
+  @@index([moduleId])
+  @@index([publicationStatus])
+}
+
+// -------------------------------------------------------------
+// 7. LessonProgress Model
+// -------------------------------------------------------------
+
+model LessonProgress {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId    String
+  lesson      Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  isCompleted Boolean   @default(false)
+  completedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, lessonId])
+  @@index([userId])
+  @@index([lessonId])
+}
+
+// -------------------------------------------------------------
+// 8. Quiz Model
+// -------------------------------------------------------------
+
+model Quiz {
+  id                String            @id @default(uuid())
+  courseId          String
+  course            Course            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title             String
+  instructions      String?
+  timeLimitMinutes  Int               @default(30)
+  maxAttempts       Int               @default(3)
+  publicationStatus PublicationStatus @default(DRAFT)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  questions Question[]
+  attempts  QuizAttempt[]
+
+  @@index([courseId])
+  @@index([publicationStatus])
+}
+
+// -------------------------------------------------------------
+// 9. Question Model
+// -------------------------------------------------------------
+
+model Question {
+  id           String       @id @default(uuid())
+  quizId       String
+  quiz         Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  questionType QuestionType @default(MULTIPLE_CHOICE)
+  questionText String
+  marks        Int          @default(10)
+  ordering     Int
+  answerConfig String // Stores JSON encoded options, correct choice, and explanations
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  answers QuizAnswer[]
+
+  @@unique([quizId, ordering])
+  @@index([quizId])
+}
+
+// -------------------------------------------------------------
+// 10. QuizAttempt Model
+// -------------------------------------------------------------
+
+model QuizAttempt {
+  id            String        @id @default(uuid())
+  quizId        String
+  quiz          Quiz          @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  studentId     String
+  student       User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  attemptNumber Int
+  status        AttemptStatus @default(IN_PROGRESS)
+  score         Float         @default(0.0)
+  maxScore      Float         @default(0.0)
+  percentage    Float         @default(0.0)
+  startedAt     DateTime      @default(now())
+  submittedAt   DateTime?
+
+  answers QuizAnswer[]
+
+  @@unique([quizId, studentId, attemptNumber])
+  @@index([quizId])
+  @@index([studentId])
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// 11. QuizAnswer Model
+// -------------------------------------------------------------
+
+model QuizAnswer {
+  id              String      @id @default(uuid())
+  attemptId       String
+  attempt         QuizAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId      String
+  question        Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  submittedAnswer String // JSON encoded student answer
+  awardedMarks    Float       @default(0.0)
+  feedback        String?
+  createdAt       DateTime    @default(now())
+
+  @@unique([attemptId, questionId])
+  @@index([attemptId])
+  @@index([questionId])
+}
+
+// -------------------------------------------------------------
+// 12. AIConversation Model
+// -------------------------------------------------------------
+
+model AIConversation {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId  String?
+  course    Course?  @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  title     String   @default("Academic Consultation")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  messages AIMessage[]
+
+  @@index([userId])
+  @@index([courseId])
+}
+
+// -------------------------------------------------------------
+// 13. AIMessage Model
+// -------------------------------------------------------------
+
+model AIMessage {
+  id             String         @id @default(uuid())
+  conversationId String
+  conversation   AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           AIRole         @default(USER)
+  content        String
+  createdAt      DateTime       @default(now())
+
+  @@index([conversationId])
+}
+
+// -------------------------------------------------------------
+// 14. Notification Model
+// -------------------------------------------------------------
+
+model Notification {
+  id          String           @id @default(uuid())
+  recipientId String
+  recipient   User             @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  type        NotificationType @default(SYSTEM)
+  title       String
+  content     String
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+
+  @@index([recipientId])
+  @@index([isRead])
+}
+
+// -------------------------------------------------------------
+// 15. AuditLog Model
+// -------------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String
+  metadata   String? // JSON encoded safe metadata (never credentials)
+  createdAt  DateTime @default(now())
+
+  @@index([actorId])
+  @@index([entityType])
+  @@index([createdAt])
+}
