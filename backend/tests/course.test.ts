@@ -1,0 +1,529 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import request from 'supertest';
+import { app } from '../src/app.js';
+import { prisma } from '../src/lib/prisma.js';
+import { tokenService } from '../src/services/tokenService.js';
+import {
+  Role,
+  AccountStatus,
+  ProgrammeType,
+  ProgrammeStatus,
+  PublicationStatus,
+  ContentType,
+  EnrollmentStatus,
+} from '@prisma/client';
+
+// Mock the Prisma database client for isolated course & curriculum tests
+vi.mock('../src/lib/prisma.js', () => {
+  return {
+    prisma: {
+      user: {
+        findUnique: vi.fn(),
+      },
+      programme: {
+        findMany: vi.fn(),
+        findUnique: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+      },
+      course: {
+        count: vi.fn(),
+        findMany: vi.fn(),
+        findUnique: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+      },
+      module: {
+        findMany: vi.fn(),
+        findFirst: vi.fn(),
+        findUnique: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+      },
+      lesson: {
+        count: vi.fn(),
+        findFirst: vi.fn(),
+        findUnique: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+      },
+      enrollment: {
+        findMany: vi.fn(),
+        findUnique: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+      },
+      lessonProgress: {
+        count: vi.fn(),
+        findMany: vi.fn(),
+        findUnique: vi.fn(),
+        upsert: vi.fn(),
+      },
+      auditLog: {
+        create: vi.fn().mockResolvedValue({ id: 'audit-uuid' }),
+      },
+    },
+    checkDatabaseConnection: vi.fn().mockResolvedValue({ isConnected: true, latencyMs: 2 }),
+  };
+});
+
+describe('Course, Curriculum & Enrollment API Suite', () => {
+  // Test Users
+  const studentUser = {
+    id: 'user-student-1',
+    name: 'Student One',
+    email: 'student@tgl.local',
+    role: Role.STUDENT,
+    accountStatus: AccountStatus.ACTIVE,
+  };
+
+  const instructorUser = {
+    id: 'user-instructor-1',
+    name: 'Instructor One',
+    email: 'instructor@tgl.local',
+    role: Role.INSTRUCTOR,
+    accountStatus: AccountStatus.ACTIVE,
+  };
+
+  const otherInstructorUser = {
+    id: 'user-instructor-2',
+    name: 'Instructor Two',
+    email: 'instructor2@tgl.local',
+    role: Role.INSTRUCTOR,
+    accountStatus: AccountStatus.ACTIVE,
+  };
+
+  const adminUser = {
+    id: 'user-admin-1',
+    name: 'Admin One',
+    email: 'admin@tgl.local',
+    role: Role.ADMIN,
+    accountStatus: AccountStatus.ACTIVE,
+  };
+
+  // Auth Tokens
+  const studentToken = tokenService.signAuthToken({
+    id: studentUser.id,
+    email: studentUser.email,
+    role: studentUser.role,
+  });
+
+  const instructorToken = tokenService.signAuthToken({
+    id: instructorUser.id,
+    email: instructorUser.email,
+    role: instructorUser.role,
+  });
+
+  const otherInstructorToken = tokenService.signAuthToken({
+    id: otherInstructorUser.id,
+    email: otherInstructorUser.email,
+    role: otherInstructorUser.role,
+  });
+
+  const adminToken = tokenService.signAuthToken({
+    id: adminUser.id,
+    email: adminUser.email,
+    role: adminUser.role,
+  });
+
+  // Test Entities
+  const sampleProgramme = {
+    id: 'prog-uuid-1',
+    title: 'Employability Skills Acceleration',
+    description: 'Core professional skills training for career readiness.',
+    programmeType: ProgrammeType.ESDP,
+    status: ProgrammeStatus.ACTIVE,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    _count: { courses: 2 },
+  };
+
+  const sampleCourse = {
+    id: 'course-uuid-1',
+    title: 'Workplace Communication Mastery',
+    description: 'Learn effective business writing and presentation skills.',
+    programmeId: sampleProgramme.id,
+    instructorId: instructorUser.id,
+    publicationStatus: PublicationStatus.PUBLISHED,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    instructor: { id: instructorUser.id, name: instructorUser.name, email: instructorUser.email },
+    programme: { id: sampleProgramme.id, title: sampleProgramme.title, programmeType: sampleProgramme.programmeType },
+    modules: [],
+    quizzes: [],
+    _count: { modules: 1, enrollments: 5, quizzes: 1 },
+  };
+
+  const sampleModule = {
+    id: 'mod-uuid-1',
+    courseId: sampleCourse.id,
+    title: 'Module 1: Professional Writing',
+    description: 'Mastering emails and memos.',
+    ordering: 1,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    course: sampleCourse,
+    lessons: [],
+  };
+
+  const sampleLesson = {
+    id: 'lesson-uuid-1',
+    moduleId: sampleModule.id,
+    title: 'Lesson 1.1: Business Email Etiquette',
+    contentType: ContentType.VIDEO,
+    contentRef: 'https://cdn.tgl.local/videos/email-etiquette.mp4',
+    ordering: 1,
+    publicationStatus: PublicationStatus.PUBLISHED,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    module: {
+      ...sampleModule,
+      course: sampleCourse,
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    // Default mock behavior for user lookups during authentication
+    (prisma.user.findUnique as any).mockImplementation(({ where }: { where: { id: string } }) => {
+      if (where.id === studentUser.id) return Promise.resolve(studentUser);
+      if (where.id === instructorUser.id) return Promise.resolve(instructorUser);
+      if (where.id === otherInstructorUser.id) return Promise.resolve(otherInstructorUser);
+      if (where.id === adminUser.id) return Promise.resolve(adminUser);
+      return Promise.resolve(null);
+    });
+  });
+
+  // -------------------------------------------------------------
+  // 1. Programme Management API
+  // -------------------------------------------------------------
+  describe('Programme Management (/api/v1/programmes)', () => {
+    it('GET /api/v1/programmes should list active programmes for public users', async () => {
+      (prisma.programme.findMany as any).mockResolvedValue([sampleProgramme]);
+
+      const response = await request(app).get('/api/v1/programmes');
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.programmes).toHaveLength(1);
+      expect(response.body.data.programmes[0].title).toBe(sampleProgramme.title);
+    });
+
+    it('POST /api/v1/programmes should create a programme when authorized as ADMIN', async () => {
+      (prisma.programme.create as any).mockResolvedValue(sampleProgramme);
+
+      const response = await request(app)
+        .post('/api/v1/programmes')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          title: 'Corporate Leadership Programme',
+          description: 'Executive development programme for mid-level managers.',
+          programmeType: ProgrammeType.CORPORATE,
+          status: ProgrammeStatus.ACTIVE,
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.programme.id).toBe(sampleProgramme.id);
+    });
+
+    it('POST /api/v1/programmes should reject creation by INSTRUCTOR with 403 Forbidden', async () => {
+      const response = await request(app)
+        .post('/api/v1/programmes')
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          title: 'Unauthorized Programme',
+          description: 'This should not be allowed.',
+          programmeType: ProgrammeType.GOVERNMENT,
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('FORBIDDEN');
+    });
+  });
+
+  // -------------------------------------------------------------
+  // 2. Course Catalogue & CRUD API
+  // -------------------------------------------------------------
+  describe('Course Catalogue & Management (/api/v1/courses)', () => {
+    it('GET /api/v1/courses should return paginated list of published courses', async () => {
+      (prisma.course.count as any).mockResolvedValue(1);
+      (prisma.course.findMany as any).mockResolvedValue([sampleCourse]);
+
+      const response = await request(app).get('/api/v1/courses');
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.items).toHaveLength(1);
+      expect(response.body.data.pagination.total).toBe(1);
+    });
+
+    it('POST /api/v1/courses should allow an INSTRUCTOR to create a course', async () => {
+      (prisma.course.create as any).mockResolvedValue(sampleCourse);
+
+      const response = await request(app)
+        .post('/api/v1/courses')
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          title: 'Workplace Communication Mastery',
+          description: 'Learn effective business writing and presentation skills.',
+          publicationStatus: PublicationStatus.PUBLISHED,
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.course.title).toBe(sampleCourse.title);
+    });
+
+    it('POST /api/v1/courses should reject STUDENT attempting to create a course with 403 Forbidden', async () => {
+      const response = await request(app)
+        .post('/api/v1/courses')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          title: 'Student Attempt Course',
+          description: 'Should fail role check.',
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+    });
+
+    it('PUT /api/v1/courses/:id should reject INSTRUCTOR modifying another instructor course', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse); // owned by instructorUser
+
+      const response = await request(app)
+        .put(`/api/v1/courses/${sampleCourse.id}`)
+        .set('Authorization', `Bearer ${otherInstructorToken}`)
+        .send({
+          title: 'Unauthorized Modification',
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+    });
+
+    it('PUT /api/v1/courses/:id should allow owner INSTRUCTOR to modify their course', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.course.update as any).mockResolvedValue({
+        ...sampleCourse,
+        title: 'Updated Workplace Communication',
+      });
+
+      const response = await request(app)
+        .put(`/api/v1/courses/${sampleCourse.id}`)
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          title: 'Updated Workplace Communication',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.course.title).toBe('Updated Workplace Communication');
+    });
+
+    it('GET /api/v1/courses/:id should mask lesson contentRef for non-enrolled students', async () => {
+      const courseWithModules = {
+        ...sampleCourse,
+        modules: [
+          {
+            ...sampleModule,
+            lessons: [sampleLesson],
+          },
+        ],
+      };
+
+      (prisma.course.findUnique as any).mockResolvedValue(courseWithModules);
+      (prisma.enrollment.findUnique as any).mockResolvedValue(null); // Not enrolled
+
+      const response = await request(app)
+        .get(`/api/v1/courses/${sampleCourse.id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.course.enrollment.isEnrolled).toBe(false);
+      expect(response.body.data.course.enrollment.hasContentAccess).toBe(false);
+
+      // Verify content protection: contentRef is null and lesson is marked locked
+      const returnedLesson = response.body.data.course.modules[0].lessons[0];
+      expect(returnedLesson.contentRef).toBeNull();
+      expect(returnedLesson.isLocked).toBe(true);
+    });
+  });
+
+  // -------------------------------------------------------------
+  // 3. Module & Lesson Management
+  // -------------------------------------------------------------
+  describe('Curriculum Management (Modules & Lessons)', () => {
+    it('POST /api/v1/courses/:courseId/modules should create a module with auto-ordering', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.module.findFirst as any).mockResolvedValue(null); // No previous modules
+      (prisma.module.create as any).mockResolvedValue(sampleModule);
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/modules`)
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          title: 'Module 1: Professional Writing',
+          description: 'Mastering emails and memos.',
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.module.title).toBe(sampleModule.title);
+    });
+
+    it('GET /api/v1/lessons/:id should reject non-enrolled students with 403 ENROLLMENT_REQUIRED', async () => {
+      (prisma.lesson.findUnique as any).mockResolvedValue(sampleLesson);
+      (prisma.enrollment.findUnique as any).mockResolvedValue(null); // Not enrolled
+
+      const response = await request(app)
+        .get(`/api/v1/lessons/${sampleLesson.id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('ENROLLMENT_REQUIRED');
+    });
+
+    it('GET /api/v1/lessons/:id should return learning materials to enrolled students', async () => {
+      (prisma.lesson.findUnique as any).mockResolvedValue(sampleLesson);
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-1',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      (prisma.lessonProgress.findUnique as any).mockResolvedValue({
+        isCompleted: true,
+        completedAt: new Date(),
+      });
+
+      const response = await request(app)
+        .get(`/api/v1/lessons/${sampleLesson.id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.lesson.contentRef).toBe(sampleLesson.contentRef);
+      expect(response.body.data.lesson.isCompleted).toBe(true);
+    });
+  });
+
+  // -------------------------------------------------------------
+  // 4. Course Enrollment & Progress Tracking
+  // -------------------------------------------------------------
+  describe('Enrollment & Dynamic Progress Tracking', () => {
+    it('POST /api/v1/courses/:courseId/enroll should successfully enroll student', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.enrollment.findUnique as any).mockResolvedValue(null); // Not already enrolled
+      (prisma.enrollment.create as any).mockResolvedValue({
+        id: 'enroll-new',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+        enrolledAt: new Date(),
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/enroll`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(201);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.enrollment.status).toBe(EnrollmentStatus.ACTIVE);
+    });
+
+    it('POST /api/v1/courses/:courseId/enroll should reject duplicate enrollment with 409 Conflict', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/enroll`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe('ALREADY_ENROLLED');
+    });
+
+    it('POST /api/v1/courses/:courseId/lessons/:lessonId/complete should record progress and complete course', async () => {
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      (prisma.lesson.findUnique as any).mockResolvedValue(sampleLesson);
+      (prisma.lessonProgress.upsert as any).mockResolvedValue({
+        id: 'prog-1',
+        userId: studentUser.id,
+        lessonId: sampleLesson.id,
+        isCompleted: true,
+        completedAt: new Date(),
+      });
+      // 1 total lesson, 1 completed lesson -> 100% completion
+      (prisma.lesson.count as any).mockResolvedValue(1);
+      (prisma.lessonProgress.count as any).mockResolvedValue(1);
+      (prisma.enrollment.update as any).mockResolvedValue({
+        id: 'enroll-existing',
+        status: EnrollmentStatus.COMPLETED,
+        completedAt: new Date(),
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/lessons/${sampleLesson.id}/complete`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.progressPercentage).toBe(100);
+      expect(response.body.data.isCourseCompleted).toBe(true);
+      expect(prisma.enrollment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: EnrollmentStatus.COMPLETED }),
+        })
+      );
+    });
+
+    it('GET /api/v1/courses/enrolled/me should return enrolled courses with progress breakdown', async () => {
+      const enrollmentRecord = {
+        id: 'enroll-1',
+        userId: studentUser.id,
+        status: EnrollmentStatus.ACTIVE,
+        enrolledAt: new Date(),
+        completedAt: null,
+        course: {
+          ...sampleCourse,
+          modules: [
+            {
+              lessons: [{ id: 'l-1' }, { id: 'l-2' }],
+            },
+          ],
+        },
+      };
+
+      (prisma.enrollment.findMany as any).mockResolvedValue([enrollmentRecord]);
+      (prisma.lessonProgress.count as any).mockResolvedValue(1); // 1 out of 2 completed (50%)
+
+      const response = await request(app)
+        .get('/api/v1/courses/enrolled/me')
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.enrollments).toHaveLength(1);
+      expect(response.body.data.enrollments[0].progressPercentage).toBe(50);
+      expect(response.body.data.enrollments[0].completedLessonsCount).toBe(1);
+      expect(response.body.data.enrollments[0].totalLessonsCount).toBe(2);
+    });
+  });
+});

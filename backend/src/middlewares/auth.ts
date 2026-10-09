@@ -63,3 +63,51 @@ export const authenticateUser = async (
     next(err);
   }
 };
+
+export const optionalAuthenticateUser = async (
+  req: Request,
+  _res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    let token: string | undefined;
+
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      token = authHeader.substring(7).trim();
+    }
+
+    if (!token && req.cookies && (req.cookies.access_token || req.cookies.token)) {
+      token = req.cookies.access_token || req.cookies.token;
+    }
+
+    if (!token) {
+      return next();
+    }
+
+    try {
+      const payload = tokenService.verifyAuthToken(token);
+      const user = await prisma.user.findUnique({
+        where: { id: payload.userId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          accountStatus: true,
+        },
+      });
+
+      if (user && user.accountStatus === 'ACTIVE') {
+        req.user = user;
+        req.token = token;
+      }
+    } catch {
+      // Optional authentication: ignore expired or invalid tokens and continue anonymously
+    }
+
+    next();
+  } catch (err) {
+    next(err);
+  }
+};

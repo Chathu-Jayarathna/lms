@@ -5,6 +5,11 @@ import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
 import { authRouter } from './routes/authRoutes.js';
 import { adminRouter } from './routes/adminRoutes.js';
+import { programmeRouter } from './routes/programmeRoutes.js';
+import { courseRouter } from './routes/courseRoutes.js';
+import { lessonRouter } from './routes/lessonRoutes.js';
+import { quizRouter } from './routes/quizRoutes.js';
+import { progressRouter } from './routes/progressRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { generalRateLimiter } from './middlewares/rateLimiter.js';
 import { checkDatabaseConnection } from './lib/prisma.js';
@@ -56,6 +61,26 @@ app.use('/api/v1/auth', authRouter);
 // Administrative Routes
 app.use('/api/admin', adminRouter);
 app.use('/api/v1/admin', adminRouter);
+
+// Training Programmes Endpoints
+app.use('/api/programmes', programmeRouter);
+app.use('/api/v1/programmes', programmeRouter);
+
+// Course Catalogue, Curriculum & Enrollment Endpoints
+app.use('/api/courses', courseRouter);
+app.use('/api/v1/courses', courseRouter);
+
+// Lesson Learning Materials Endpoints
+app.use('/api/lessons', lessonRouter);
+app.use('/api/v1/lessons', lessonRouter);
+
+// Quiz & Assessment Endpoints
+app.use('/api/quizzes', quizRouter);
+app.use('/api/v1/quizzes', quizRouter);
+
+// Student Progress & Employability Analytics Endpoints
+app.use('/api/progress', progressRouter);
+app.use('/api/v1/progress', progressRouter);
 
 // Health Check Endpoint (Versioned REST API)
 app.get('/api/v1/health', async (_req: Request, res: Response) => {

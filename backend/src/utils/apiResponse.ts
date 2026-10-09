@@ -30,6 +30,33 @@ export class ApiResponse {
     return ApiResponse.success(res, data, message, 201);
   }
 
+  static paginated<T>(
+    res: Response,
+    items: T[],
+    total: number,
+    page: number,
+    limit: number,
+    message?: string
+  ): Response {
+    const totalPages = Math.ceil(total / limit);
+    return ApiResponse.success(
+      res,
+      {
+        items,
+        pagination: {
+          total,
+          page,
+          limit,
+          totalPages,
+          hasNextPage: page < totalPages,
+          hasPrevPage: page > 1,
+        },
+      },
+      message,
+      200
+    );
+  }
+
   static error(
     res: Response,
     code: string,
