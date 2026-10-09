@@ -1,7 +1,14 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express, { Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
+import { authRouter } from './routes/authRoutes.js';
+import { adminRouter } from './routes/adminRoutes.js';
+import { errorHandler } from './middlewares/errorHandler.js';
+import { generalRateLimiter } from './middlewares/rateLimiter.js';
+import { checkDatabaseConnection } from './lib/prisma.js';
+import { ApiResponse } from './utils/apiResponse.js';
 
 export const app = express();
 
@@ -31,27 +38,46 @@ app.use(
   })
 );
 
-// Standard JSON parser with safe payload size limit
+// Standard JSON parser and cookie parser
 app.use(express.json({ limit: '5mb' }));
+app.use(cookieParser());
+
+// Apply general rate limiting across API routes
+app.use('/api', generalRateLimiter);
+
+// -------------------------------------------------------------
+// Route Registration
+// -------------------------------------------------------------
+
+// Authentication & Session Endpoints
+app.use('/api/auth', authRouter);
+app.use('/api/v1/auth', authRouter);
+
+// Administrative Routes
+app.use('/api/admin', adminRouter);
+app.use('/api/v1/admin', adminRouter);
 
 // Health Check Endpoint (Versioned REST API)
-app.get('/api/v1/health', (_req: Request, res: Response) => {
-  res.status(200).json({
-    success: true,
-    data: {
-      status: 'healthy',
-      service: 'tgl-lms-backend',
-      environment: env.NODE_ENV,
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
-      version: '1.0.0',
+app.get('/api/v1/health', async (_req: Request, res: Response) => {
+  const dbHealth = await checkDatabaseConnection();
+
+  ApiResponse.success(res, {
+    status: dbHealth.isConnected ? 'healthy' : 'degraded',
+    service: 'tgl-lms-backend',
+    environment: env.NODE_ENV,
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString(),
+    version: '1.0.0',
+    database: {
+      connected: dbHealth.isConnected,
+      ...(dbHealth.latencyMs !== undefined && { latencyMs: dbHealth.latencyMs }),
     },
   });
 });
 
 // Root welcome endpoint
 app.get('/', (_req: Request, res: Response) => {
-  res.status(200).json({
+  ApiResponse.success(res, {
     name: 'TGL AI-Powered LMS REST API',
     version: '1.0.0',
     documentation: '/api/v1/docs',
@@ -61,29 +87,8 @@ app.get('/', (_req: Request, res: Response) => {
 
 // 404 Not Found Handler
 app.use((_req: Request, res: Response) => {
-  res.status(404).json({
-    success: false,
-    error: {
-      code: 'NOT_FOUND',
-      message: 'The requested API route was not found on this server.',
-    },
-  });
+  ApiResponse.error(res, 'NOT_FOUND', 'The requested API route was not found on this server.', 404);
 });
 
 // Centralized Error Handling Middleware
-app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-  const isCorsError = err.message.includes('CORS');
-  const statusCode = isCorsError ? 403 : 500;
-
-  if (env.NODE_ENV !== 'test') {
-    console.error(`[ERROR] ${err.name}: ${err.message}`);
-  }
-
-  res.status(statusCode).json({
-    success: false,
-    error: {
-      code: isCorsError ? 'CORS_FORBIDDEN' : 'INTERNAL_SERVER_ERROR',
-      message: err.message || 'An unexpected internal server error occurred.',
-    },
-  });
-});
+app.use(errorHandler);

@@ -9,12 +9,13 @@ describe('Backend Health Check API', () => {
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('success', true);
     expect(res.body).toHaveProperty('data');
-    expect(res.body.data).toHaveProperty('status', 'healthy');
+    expect(['healthy', 'degraded']).toContain(res.body.data.status);
     expect(res.body.data).toHaveProperty('service', 'tgl-lms-backend');
     expect(res.body.data).toHaveProperty('environment');
     expect(res.body.data).toHaveProperty('uptime');
     expect(res.body.data).toHaveProperty('timestamp');
     expect(res.body.data).toHaveProperty('version', '1.0.0');
+    expect(res.body.data).toHaveProperty('database');
   });
 
   it('should return 404 for unknown endpoints', async () => {
