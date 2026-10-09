@@ -1,0 +1,30 @@
+{
+  "name": "tgl-lms-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-Powered Learning Management System for Employability Skills Development (TGL)",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev --workspace=backend",
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "npm run lint --workspaces",
+    "test": "npm run test --workspaces",
+    "test:backend": "npm run test --workspace=backend",
+    "test:frontend": "npm run test --workspace=frontend"
+  },
+  "keywords": [
+    "lms",
+    "ai",
+    "education",
+    "react",
+    "express",
+    "typescript"
+  ],
+  "author": "Chathushi Jayarathna",
+  "license": "UNLICENSED"
+}
