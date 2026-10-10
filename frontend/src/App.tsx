@@ -16,6 +16,18 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { StudentDashboardPage } from './pages/StudentDashboardPage';
+import {
+  CourseCataloguePage,
+  CourseDetailPage,
+  MyCoursesPage,
+  CourseLearningPage,
+  QuizPlayerPage,
+  QuizResultPage,
+  StudentProgressPage,
+  AiAssistantPage,
+  ProfilePage,
+  NotificationsPage,
+} from './pages/student';
 import { InstructorDashboardPage } from './pages/InstructorDashboardPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -45,10 +57,18 @@ export const AppContent: React.FC = () => {
           <Route path="/student" element={<StudentLayout />}>
             <Route index element={<Navigate to="/student/dashboard" replace />} />
             <Route path="dashboard" element={<StudentDashboardPage />} />
-            <Route path="courses" element={<StudentDashboardPage />} />
-            <Route path="my-courses" element={<StudentDashboardPage />} />
-            <Route path="ai" element={<StudentDashboardPage />} />
-            <Route path="progress" element={<StudentDashboardPage />} />
+            <Route path="courses" element={<CourseCataloguePage />} />
+            <Route path="courses/:courseId" element={<CourseDetailPage />} />
+            <Route path="my-courses" element={<MyCoursesPage />} />
+            <Route path="learn/:courseId" element={<CourseLearningPage />} />
+            <Route path="learn/:courseId/lessons/:lessonId" element={<CourseLearningPage />} />
+            <Route path="quizzes/:quizId" element={<QuizPlayerPage />} />
+            <Route path="quizzes/:quizId/results/:attemptId" element={<QuizResultPage />} />
+            <Route path="quizzes/:quizId/results/history" element={<QuizResultPage />} />
+            <Route path="progress" element={<StudentProgressPage />} />
+            <Route path="ai" element={<AiAssistantPage />} />
+            <Route path="profile" element={<ProfilePage />} />
+            <Route path="notifications" element={<NotificationsPage />} />
           </Route>
         </Route>
 

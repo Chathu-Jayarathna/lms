@@ -57,3 +57,16 @@ export const resetPasswordSchema = z.object({
   token: z.string().trim().min(1, 'Password reset token is required.'),
   newPassword: passwordValidation,
 });
+
+export const updateProfileSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Name must be at least 2 characters long.')
+    .max(100, 'Name cannot exceed 100 characters.'),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required.'),
+  newPassword: passwordValidation,
+});

@@ -1,3 +1,5 @@
+import path from 'path';
+import { pathToFileURL } from 'url';
 import { app } from './app.js';
 import { env } from './config/env.js';
 import { ensureDatabaseServerRunning } from './devDb.js';
@@ -19,9 +21,13 @@ async function bootstrap() {
       try {
         console.log('[TGL LMS] Ensuring development test accounts and seed records exist...');
         const { prisma } = await import('./lib/prisma.js');
-        const { seedDatabase } = await import('../prisma/seed.js');
-        await seedDatabase(prisma);
-        console.log('[TGL LMS] Development test accounts and seed records verified.');
+        const seedPath = path.resolve(process.cwd(), 'prisma/seed.ts');
+        const seedUrl = pathToFileURL(seedPath).href;
+        const seedModule = (await import(seedUrl)) as { seedDatabase?: (client: unknown) => Promise<void> };
+        if (typeof seedModule.seedDatabase === 'function') {
+          await seedModule.seedDatabase(prisma);
+          console.log('[TGL LMS] Development test accounts and seed records verified.');
+        }
       } catch (err) {
         console.warn('[TGL LMS] Dev auto-seed notice:', err);
       }

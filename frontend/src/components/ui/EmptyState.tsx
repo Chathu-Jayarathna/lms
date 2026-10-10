@@ -2,11 +2,15 @@ import React from 'react';
 import { Inbox } from 'lucide-react';
 import { cn } from '../../utils/cn';
 
+import { Button } from './Button';
+
 export interface EmptyStateProps {
   icon?: React.ReactNode;
   title: string;
   description?: string;
   action?: React.ReactNode;
+  actionLabel?: string;
+  onAction?: () => void;
   className?: string;
 }
 
@@ -15,6 +19,8 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   title,
   description,
   action,
+  actionLabel,
+  onAction,
   className,
 }) => {
   return (
@@ -33,7 +39,15 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
           {description}
         </p>
       )}
-      {action && <div className="mt-4">{action}</div>}
+      {action ? (
+        <div className="mt-4">{action}</div>
+      ) : actionLabel && onAction ? (
+        <div className="mt-4">
+          <Button size="sm" onClick={onAction}>
+            {actionLabel}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 };

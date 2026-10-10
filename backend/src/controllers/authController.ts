@@ -339,4 +339,66 @@ export const authController = {
       next(err);
     }
   },
+
+  // PATCH /api/auth/profile
+  async updateProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw ApiError.unauthorized('User session not found.', 'UNAUTHORIZED');
+      }
+
+      const { name } = req.body;
+      const updatedUser = await prisma.user.update({
+        where: { id: req.user.id },
+        data: { name },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          accountStatus: true,
+          createdAt: true,
+        },
+      });
+
+      ApiResponse.success(res, { user: updatedUser }, 'Profile updated successfully.');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // PUT /api/auth/password
+  async changePassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw ApiError.unauthorized('User session not found.', 'UNAUTHORIZED');
+      }
+
+      const { currentPassword, newPassword } = req.body;
+
+      const user = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { id: true, passwordHash: true },
+      });
+
+      if (!user) {
+        throw ApiError.notFound('User record not found.');
+      }
+
+      const isCurrentValid = await passwordService.comparePassword(currentPassword, user.passwordHash);
+      if (!isCurrentValid) {
+        throw ApiError.badRequest('Current password does not match.', 'INVALID_CURRENT_PASSWORD');
+      }
+
+      const newPasswordHash = await passwordService.hashPassword(newPassword);
+      await prisma.user.update({
+        where: { id: req.user.id },
+        data: { passwordHash: newPasswordHash },
+      });
+
+      ApiResponse.success(res, null, 'Password updated successfully.');
+    } catch (err) {
+      next(err);
+    }
+  },
 };

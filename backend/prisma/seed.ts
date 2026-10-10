@@ -76,7 +76,7 @@ export async function seedDatabase(client = prisma) {
     },
   });
 
-  const studentSam = await client.user.upsert({
+  await client.user.upsert({
     where: { email: 'dev.student.sam@test.tgl.local' },
     update: {},
     create: {
@@ -171,7 +171,7 @@ export async function seedDatabase(client = prisma) {
     },
   });
 
-  const communicationCourse = await client.course.upsert({
+  await client.course.upsert({
     where: { id: '77777777-7777-4777-8777-777777777772' },
     update: {},
     create: {
@@ -222,7 +222,7 @@ export async function seedDatabase(client = prisma) {
     },
   });
 
-  const lesson2 = await client.lesson.upsert({
+  await client.lesson.upsert({
     where: {
       moduleId_ordering: {
         moduleId: module1.id,

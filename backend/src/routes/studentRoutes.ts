@@ -4,6 +4,7 @@ import { curriculumController } from '../controllers/curriculumController.js';
 import { quizController } from '../controllers/quizController.js';
 import { dashboardController } from '../controllers/dashboardController.js';
 import { analyticsController } from '../controllers/analyticsController.js';
+import { notificationController } from '../controllers/notificationController.js';
 import { authenticateUser } from '../middlewares/auth.js';
 
 export const studentRouter = Router();
@@ -25,3 +26,8 @@ studentRouter.get('/lessons/:lessonId', authenticateUser, curriculumController.g
 
 // Student: View past quiz attempts and results
 studentRouter.get('/quiz-attempts', authenticateUser, quizController.getStudentQuizAttempts);
+
+// Student: Notifications
+studentRouter.get('/notifications', authenticateUser, notificationController.getNotifications);
+studentRouter.patch('/notifications/:id/read', authenticateUser, notificationController.markAsRead);
+studentRouter.post('/notifications/read-all', authenticateUser, notificationController.markAllAsRead);

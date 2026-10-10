@@ -249,6 +249,14 @@ export const StudentDashboardPage: React.FC = () => {
                       />
                     </div>
                   </div>
+
+                  <div className="pt-2 flex justify-end">
+                    <Link to={`/student/learn/${course.courseId}`}>
+                      <Button size="xs" variant="primary" icon={<ArrowRight className="w-3.5 h-3.5" />}>
+                        Continue Learning
+                      </Button>
+                    </Link>
+                  </div>
                 </CardContent>
               </Card>
             ))}

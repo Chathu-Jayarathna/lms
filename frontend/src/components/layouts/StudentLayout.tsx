@@ -6,6 +6,8 @@ import {
   Sparkles,
   BarChart3,
   LayoutDashboard,
+  Bell,
+  User,
 } from 'lucide-react';
 
 export const StudentLayout: React.FC = () => {
@@ -35,6 +37,16 @@ export const StudentLayout: React.FC = () => {
       label: 'Employability Progress',
       path: '/student/progress',
       icon: <BarChart3 className="w-4 h-4" />,
+    },
+    {
+      label: 'Notifications',
+      path: '/student/notifications',
+      icon: <Bell className="w-4 h-4" />,
+    },
+    {
+      label: 'Profile & Account',
+      path: '/student/profile',
+      icon: <User className="w-4 h-4" />,
     },
   ];
 

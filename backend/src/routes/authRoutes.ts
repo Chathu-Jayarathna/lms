@@ -8,6 +8,8 @@ import {
   loginSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  updateProfileSchema,
+  changePasswordSchema,
 } from '../validations/authValidation.js';
 
 export const authRouter = Router();
@@ -31,5 +33,7 @@ authRouter.post(
   authController.resetPassword
 );
 
-// Protected Session Information
+// Protected Session & Account Settings
 authRouter.get('/me', authenticateUser, authController.getCurrentUser);
+authRouter.patch('/profile', authenticateUser, validate(updateProfileSchema), authController.updateProfile);
+authRouter.put('/password', authenticateUser, validate(changePasswordSchema), authController.changePassword);
