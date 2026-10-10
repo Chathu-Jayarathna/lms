@@ -35,3 +35,23 @@ export const generalRateLimiter = rateLimit({
   },
   skip: () => env.NODE_ENV === 'test',
 });
+
+// AI assistant rate limiter (per-user or IP) to prevent abuse and excessive token consumption
+export const aiRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: env.NODE_ENV === 'test' ? 10000 : 30, // 30 requests per minute
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => (req as any).user?.id || req.ip || 'anonymous',
+  handler: (_req, res) => {
+    ApiResponse.error(
+      res,
+      'RATE_LIMIT_EXCEEDED',
+      'AI assistant request limit exceeded. Please wait a moment before sending more queries.',
+      429
+    );
+  },
+  skip: () => env.NODE_ENV === 'test',
+});
+

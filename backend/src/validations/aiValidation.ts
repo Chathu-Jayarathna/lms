@@ -11,6 +11,29 @@ export const academicQASchema = z.object({
   conversationId: z.string().uuid('Invalid conversationId UUID').optional(),
 });
 
+export const chatSchema = z
+  .object({
+    message: z
+      .string()
+      .trim()
+      .min(3, 'Message must be at least 3 characters long.')
+      .max(1000, 'Message cannot exceed 1000 characters.')
+      .optional(),
+    question: z
+      .string()
+      .trim()
+      .min(3, 'Question must be at least 3 characters long.')
+      .max(1000, 'Question cannot exceed 1000 characters.')
+      .optional(),
+    courseId: z.string().uuid('Invalid courseId UUID').optional(),
+    lessonId: z.string().uuid('Invalid lessonId UUID').optional(),
+    conversationId: z.string().uuid('Invalid conversationId UUID').optional(),
+  })
+  .refine((data) => Boolean(data.message || data.question), {
+    message: 'Either message or question must be provided (min 3 characters).',
+    path: ['message'],
+  });
+
 export const explainConceptSchema = z.object({
   concept: z
     .string()
@@ -41,3 +64,12 @@ export const generatePracticeQuizSchema = z.object({
   count: z.coerce.number().int().min(1).max(10).default(3),
   courseId: z.string().uuid('Invalid courseId UUID').optional(),
 });
+
+export const practiceQuestionSchema = z.object({
+  questionText: z.string().min(5, 'Question text must be at least 5 characters.'),
+  options: z.array(z.string().min(1)).min(2, 'Must have at least 2 options.').max(6),
+  correctAnswer: z.string().min(1, 'Correct answer must be specified.'),
+  explanation: z.string().min(5, 'Explanation must be provided.'),
+  isPractice: z.boolean().default(true),
+});
+

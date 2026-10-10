@@ -3,10 +3,99 @@ import { prisma } from '../lib/prisma.js';
 import { aiService } from '../services/aiService.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/apiError.js';
-import { AIRole, Role } from '@prisma/client';
+import { AIRole, Role, PublicationStatus, EnrollmentStatus } from '@prisma/client';
 import { logger } from '../utils/logger.js';
 
 export const aiController = {
+  /**
+   * Validates course context and user authorization to reference it
+   */
+  async validateCourseContext(user: { id: string; role: Role }, courseId: string): Promise<string> {
+    const course = await prisma.course.findUnique({ where: { id: courseId } });
+    if (!course) {
+      throw ApiError.notFound(`Course with ID ${courseId} not found.`);
+    }
+
+    if (user.role === Role.STUDENT) {
+      if (course.publicationStatus !== PublicationStatus.PUBLISHED) {
+        throw ApiError.notFound(`Course with ID ${courseId} not found.`);
+      }
+      const enrollment = await prisma.enrollment.findUnique({
+        where: {
+          userId_courseId: {
+            userId: user.id,
+            courseId: course.id,
+          },
+        },
+      });
+      if (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE) {
+        throw ApiError.forbidden('Active enrollment required to access course learning materials context.');
+      }
+    } else if (user.role === Role.INSTRUCTOR) {
+      if (course.instructorId !== user.id) {
+        throw ApiError.forbidden('You can only consult on courses assigned to you.');
+      }
+    }
+
+    return course.title;
+  },
+
+  /**
+   * Validates lesson context and user authorization to reference it
+   */
+  async validateLessonContext(
+    user: { id: string; role: Role },
+    lessonId: string
+  ): Promise<{ lessonTitle: string; lessonContent: string; courseTitle: string; courseId: string }> {
+    const lesson = await prisma.lesson.findUnique({
+      where: { id: lessonId },
+      include: {
+        module: {
+          include: {
+            course: true,
+          },
+        },
+      },
+    });
+
+    if (!lesson) {
+      throw ApiError.notFound(`Lesson with ID ${lessonId} not found.`);
+    }
+
+    const course = lesson.module.course;
+
+    if (user.role === Role.STUDENT) {
+      if (
+        course.publicationStatus !== PublicationStatus.PUBLISHED ||
+        lesson.publicationStatus !== PublicationStatus.PUBLISHED
+      ) {
+        throw ApiError.notFound(`Lesson with ID ${lessonId} not found.`);
+      }
+      const enrollment = await prisma.enrollment.findUnique({
+        where: {
+          userId_courseId: {
+            userId: user.id,
+            courseId: course.id,
+          },
+        },
+      });
+      if (!enrollment || enrollment.status !== EnrollmentStatus.ACTIVE) {
+        throw ApiError.forbidden('Active enrollment required to access lesson learning materials context.');
+      }
+    } else if (user.role === Role.INSTRUCTOR) {
+      if (course.instructorId !== user.id) {
+        throw ApiError.forbidden('You can only access learning materials for courses assigned to you.');
+      }
+    }
+
+    return {
+      lessonTitle: lesson.title,
+      lessonContent: `${lesson.title}: ${lesson.contentRef}`,
+      courseTitle: course.title,
+      courseId: course.id,
+    };
+  },
+
   /**
    * Helper: record conversation turn in database
    */
@@ -24,12 +113,13 @@ export const aiController = {
       const existing = await prisma.aIConversation.findUnique({
         where: { id: targetConvId },
       });
-      if (!existing || existing.userId !== userId) {
-        targetConvId = undefined;
+      if (!existing) {
+        throw ApiError.notFound(`Conversation with ID ${targetConvId} not found.`);
       }
-    }
-
-    if (!targetConvId) {
+      if (existing.userId !== userId) {
+        throw ApiError.forbidden('You do not have permission to append to this conversation.');
+      }
+    } else {
       const newConv = await prisma.aIConversation.create({
         data: {
           userId,
@@ -60,54 +150,63 @@ export const aiController = {
   },
 
   /**
-   * 1. Academic Q&A
+   * 1. Multi-turn Academic Chat & Q&A (POST /api/ai/chat & POST /api/ai/qa)
    */
-  async answerAcademicQuestion(req: Request, res: Response, next: NextFunction): Promise<void> {
+  async chat(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const user = req.user!;
-      const { question, courseId, lessonId, conversationId } = req.body;
+      const promptText = (req.body.message || req.body.question) as string;
+      const { courseId, lessonId, conversationId } = req.body;
 
       let courseTitle: string | undefined;
+      let lessonTitle: string | undefined;
       let lessonContent: string | undefined;
-
-      if (courseId) {
-        const course = await prisma.course.findUnique({ where: { id: courseId } });
-        if (course) courseTitle = course.title;
-      }
+      let effectiveCourseId = courseId;
 
       if (lessonId) {
-        const lesson = await prisma.lesson.findUnique({ where: { id: lessonId } });
-        if (lesson) lessonContent = `${lesson.title}: ${lesson.contentRef}`;
+        const validatedLesson = await this.validateLessonContext(user, lessonId);
+        lessonTitle = validatedLesson.lessonTitle;
+        lessonContent = validatedLesson.lessonContent;
+        courseTitle = validatedLesson.courseTitle;
+        effectiveCourseId = validatedLesson.courseId;
+      } else if (courseId) {
+        courseTitle = await this.validateCourseContext(user, courseId);
       }
 
-      const answer = await aiService.answerAcademicQuestion(question, {
+      const answer = await aiService.answerAcademicQuestion(promptText, {
         courseTitle,
+        lessonTitle,
         lessonContent,
       });
 
       const convId = await this.recordTurn(
         user.id,
-        question,
+        promptText,
         answer,
-        courseId,
+        effectiveCourseId,
         conversationId,
-        'Academic Question'
+        'Academic Conversation'
       );
 
-      logger.info('AI Academic Q&A completed', { userId: user.id, conversationId: convId });
+      logger.info('AI Chat response completed', { userId: user.id, conversationId: convId });
 
       ApiResponse.success(res, {
         answer,
         conversationId: convId,
         courseContext: courseTitle || null,
+        isGroundedInCourseMaterial: Boolean(courseTitle || lessonContent),
       });
     } catch (err) {
       next(err);
     }
   },
 
+  async answerAcademicQuestion(req: Request, res: Response, next: NextFunction): Promise<void> {
+    return this.chat(req, res, next);
+  },
+
   /**
-   * 2. Concept Explanation
+   * 2. Concept Explanation (POST /api/ai/explain)
    */
   async explainConcept(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -116,8 +215,7 @@ export const aiController = {
 
       let courseTitle: string | undefined;
       if (courseId) {
-        const course = await prisma.course.findUnique({ where: { id: courseId } });
-        if (course) courseTitle = course.title;
+        courseTitle = await this.validateCourseContext(user, courseId);
       }
 
       const explanation = await aiService.explainConcept(concept, { courseTitle });
@@ -136,6 +234,7 @@ export const aiController = {
       ApiResponse.success(res, {
         explanation,
         conversationId: convId,
+        courseContext: courseTitle || null,
       });
     } catch (err) {
       next(err);
@@ -143,7 +242,7 @@ export const aiController = {
   },
 
   /**
-   * 3. Content Summarization
+   * 3. Content Summarization (POST /api/ai/summarize)
    */
   async summarizeContent(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -153,12 +252,10 @@ export const aiController = {
       let lessonTitle: string | undefined;
 
       if (lessonId) {
-        const lesson = await prisma.lesson.findUnique({ where: { id: lessonId } });
-        if (lesson) {
-          lessonTitle = lesson.title;
-          if (!content) {
-            content = lesson.contentRef;
-          }
+        const validatedLesson = await this.validateLessonContext(user, lessonId);
+        lessonTitle = validatedLesson.lessonTitle;
+        if (!content) {
+          content = validatedLesson.lessonContent;
         }
       }
 
@@ -182,6 +279,7 @@ export const aiController = {
       ApiResponse.success(res, {
         summary,
         conversationId: convId,
+        lessonTitle: lessonTitle || null,
       });
     } catch (err) {
       next(err);
@@ -189,12 +287,16 @@ export const aiController = {
   },
 
   /**
-   * 4. Practice Quiz Generation
+   * 4. Practice Quiz Generation (POST /api/ai/generate-quiz)
    */
   async generatePracticeQuiz(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const user = req.user!;
-      const { topic, count = 3 } = req.body;
+      const { topic, count = 3, courseId } = req.body;
+
+      if (courseId) {
+        await this.validateCourseContext(user, courseId);
+      }
 
       const practiceQuestions = await aiService.generatePracticeQuiz(topic, count);
 
@@ -203,6 +305,9 @@ export const aiController = {
       ApiResponse.success(res, {
         topic,
         totalQuestions: practiceQuestions.length,
+        isPractice: true,
+        disclaimer:
+          'Practice questions are generated for formative self-study and are not recorded in official graded quizzes.',
         questions: practiceQuestions,
       });
     } catch (err) {
@@ -211,7 +316,7 @@ export const aiController = {
   },
 
   /**
-   * 5. Interaction History (FR-05.6)
+   * 5. Interaction History (GET & DELETE /api/ai/conversations)
    */
   async getConversations(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
