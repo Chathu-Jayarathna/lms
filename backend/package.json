@@ -44,6 +44,7 @@
     "@typescript-eslint/parser": "^8.24.1",
     "eslint": "^9.20.1",
     "pg-gateway": "^0.3.0-beta.4",
+    "pglite-server": "^0.1.5",
     "prisma": "^6.4.1",
     "supertest": "^7.0.0",
     "tsx": "^4.19.3",

@@ -41,3 +41,11 @@ export const courseFilterSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
+
+export const instructorCoursesFilterSchema = z.object({
+  search: z.string().trim().optional(),
+  instructorId: z.string().uuid('Invalid instructorId UUID').optional(),
+  status: z.nativeEnum(PublicationStatus).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});

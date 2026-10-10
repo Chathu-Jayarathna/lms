@@ -1,19 +1,42 @@
 import { app } from './app.js';
 import { env } from './config/env.js';
+import { ensureDatabaseServerRunning } from './devDb.js';
+import { checkDatabaseConnection } from './lib/prisma.js';
 
-const server = app.listen(env.PORT, () => {
-  console.log(`[TGL LMS] Backend REST API running on port ${env.PORT} in ${env.NODE_ENV} mode`);
-  console.log(`[TGL LMS] Health check: http://localhost:${env.PORT}/api/v1/health`);
-});
+async function bootstrap() {
+  if (env.NODE_ENV !== 'production') {
+    try {
+      await ensureDatabaseServerRunning();
+    } catch (err) {
+      console.warn('[TGL LMS] Dev database autostart notice:', err);
+    }
+  }
 
-// Graceful shutdown handling
-const shutdown = () => {
-  console.log('[TGL LMS] Shutting down HTTP server gracefully...');
-  server.close(() => {
-    console.log('[TGL LMS] HTTP server closed cleanly.');
-    process.exit(0);
+  const dbHealth = await checkDatabaseConnection();
+  if (dbHealth.isConnected) {
+    console.log(`[TGL LMS] Database connected successfully (latency: ${dbHealth.latencyMs ?? 0}ms)`);
+  } else {
+    console.warn(`[TGL LMS] Database warning: ${dbHealth.error || 'Connection failed'}`);
+  }
+
+  const server = app.listen(env.PORT, () => {
+    console.log(`[TGL LMS] Backend REST API running on port ${env.PORT} in ${env.NODE_ENV} mode`);
+    console.log(`[TGL LMS] Health check: http://localhost:${env.PORT}/api/v1/health`);
   });
-};
 
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+  const shutdown = () => {
+    console.log('[TGL LMS] Shutting down HTTP server gracefully...');
+    server.close(() => {
+      console.log('[TGL LMS] HTTP server closed cleanly.');
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
+
+bootstrap().catch((err) => {
+  console.error('[TGL LMS] Fatal error during server startup:', err);
+  process.exit(1);
+});

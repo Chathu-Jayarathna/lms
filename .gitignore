@@ -46,3 +46,6 @@ Thumbs.db
 *.sqlite
 *.sqlite-journal
 *.db
+dev-db/
+backend/dev-db/
+

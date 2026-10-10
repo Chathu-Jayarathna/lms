@@ -64,6 +64,46 @@ courseRouter.put(
   courseController.updateCourse
 );
 
+courseRouter.patch(
+  '/:id',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(updateCourseSchema),
+  courseController.updateCourse
+);
+
+// Publish course (Author Instructor or Admin)
+courseRouter.post(
+  '/:id/publish',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  courseController.publishCourse
+);
+
+// Unpublish course to draft (Author Instructor or Admin)
+courseRouter.post(
+  '/:id/unpublish',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  courseController.unpublishCourse
+);
+
+// Archive course (Author Instructor or Admin)
+courseRouter.post(
+  '/:id/archive',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  courseController.archiveCourse
+);
+
+// Get course enrollments roster (Author Instructor or Admin)
+courseRouter.get(
+  '/:id/enrollments',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  courseController.getCourseEnrollments
+);
+
 // Delete course (Author Instructor or Admin)
 courseRouter.delete(
   '/:id',

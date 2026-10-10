@@ -39,6 +39,14 @@ programmeRouter.put(
   programmeController.updateProgramme
 );
 
+programmeRouter.patch(
+  '/:id',
+  authenticateUser,
+  requireRole(Role.ADMIN),
+  validate(updateProgrammeSchema),
+  programmeController.updateProgramme
+);
+
 programmeRouter.delete(
   '/:id',
   authenticateUser,

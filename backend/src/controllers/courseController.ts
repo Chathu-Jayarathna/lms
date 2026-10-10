@@ -403,4 +403,241 @@ export const courseController = {
       next(err);
     }
   },
+
+  async publishCourse(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const user = req.user!;
+
+      const course = await prisma.course.findUnique({ where: { id } });
+      if (!course) {
+        throw ApiError.notFound(`Course with ID ${id} not found.`);
+      }
+
+      if (user.role === Role.INSTRUCTOR && course.instructorId !== user.id) {
+        throw ApiError.forbidden('You do not have permission to publish this course.');
+      }
+
+      const updated = await prisma.course.update({
+        where: { id },
+        data: { publicationStatus: PublicationStatus.PUBLISHED },
+        include: {
+          instructor: { select: { id: true, name: true, email: true } },
+          programme: { select: { id: true, title: true } },
+        },
+      });
+
+      logger.info('Course published', { courseId: id, publishedBy: user.id });
+      ApiResponse.success(res, { course: updated }, 'Course published successfully');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async unpublishCourse(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const user = req.user!;
+
+      const course = await prisma.course.findUnique({ where: { id } });
+      if (!course) {
+        throw ApiError.notFound(`Course with ID ${id} not found.`);
+      }
+
+      if (user.role === Role.INSTRUCTOR && course.instructorId !== user.id) {
+        throw ApiError.forbidden('You do not have permission to unpublish this course.');
+      }
+
+      const updated = await prisma.course.update({
+        where: { id },
+        data: { publicationStatus: PublicationStatus.DRAFT },
+        include: {
+          instructor: { select: { id: true, name: true, email: true } },
+          programme: { select: { id: true, title: true } },
+        },
+      });
+
+      logger.info('Course unpublished to draft', { courseId: id, updatedBy: user.id });
+      ApiResponse.success(res, { course: updated }, 'Course unpublished to draft successfully');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async archiveCourse(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const user = req.user!;
+
+      const course = await prisma.course.findUnique({ where: { id } });
+      if (!course) {
+        throw ApiError.notFound(`Course with ID ${id} not found.`);
+      }
+
+      if (user.role === Role.INSTRUCTOR && course.instructorId !== user.id) {
+        throw ApiError.forbidden('You do not have permission to archive this course.');
+      }
+
+      const updated = await prisma.course.update({
+        where: { id },
+        data: { publicationStatus: PublicationStatus.ARCHIVED },
+        include: {
+          instructor: { select: { id: true, name: true, email: true } },
+          programme: { select: { id: true, title: true } },
+        },
+      });
+
+      logger.info('Course archived', { courseId: id, archivedBy: user.id });
+      ApiResponse.success(res, { course: updated }, 'Course archived successfully');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getInstructorCourses(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const user = req.user!;
+      const { page = 1, limit = 10, search, status } = req.query as {
+        page?: number;
+        limit?: number;
+        search?: string;
+        status?: PublicationStatus;
+      };
+
+      const pageNum = Number(page) || 1;
+      const limitNum = Number(limit) || 10;
+      const skip = (pageNum - 1) * limitNum;
+
+      const whereClause: Record<string, unknown> = {};
+
+      // If Instructor, strictly restrict to courses assigned to them
+      if (user.role === Role.INSTRUCTOR) {
+        whereClause.instructorId = user.id;
+      } else if (user.role === Role.ADMIN) {
+        // Admin can optionally filter by instructorId query param
+        const queryInstructorId = req.query.instructorId as string | undefined;
+        if (queryInstructorId) {
+          whereClause.instructorId = queryInstructorId;
+        }
+      }
+
+      if (status) {
+        whereClause.publicationStatus = status;
+      }
+
+      if (search) {
+        whereClause.OR = [
+          { title: { contains: search, mode: 'insensitive' } },
+          { description: { contains: search, mode: 'insensitive' } },
+        ];
+      }
+
+      const [total, courses] = await Promise.all([
+        prisma.course.count({ where: whereClause }),
+        prisma.course.findMany({
+          where: whereClause,
+          skip,
+          take: limitNum,
+          orderBy: { updatedAt: 'desc' },
+          include: {
+            instructor: { select: { id: true, name: true, email: true } },
+            programme: { select: { id: true, title: true, programmeType: true } },
+            _count: {
+              select: {
+                modules: true,
+                enrollments: true,
+                quizzes: true,
+              },
+            },
+          },
+        }),
+      ]);
+
+      ApiResponse.paginated(res, courses, total, pageNum, limitNum);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getCourseEnrollments(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = (req.params.id || req.params.courseId) as string;
+      const user = req.user!;
+
+      const course = await prisma.course.findUnique({
+        where: { id },
+        include: {
+          modules: {
+            include: {
+              lessons: {
+                where: { publicationStatus: PublicationStatus.PUBLISHED },
+                select: { id: true },
+              },
+            },
+          },
+        },
+      });
+
+      if (!course) {
+        throw ApiError.notFound(`Course with ID ${id} not found.`);
+      }
+
+      // Cross-instructor security check: Only assigned instructor or admin can view course enrollments
+      if (user.role === Role.INSTRUCTOR && course.instructorId !== user.id) {
+        throw ApiError.forbidden('You do not have permission to view enrollments for this course.');
+      }
+
+      const totalPublishedLessons = course.modules.reduce((acc, m) => acc + m.lessons.length, 0);
+
+      const enrollments = await prisma.enrollment.findMany({
+        where: { courseId: id },
+        include: {
+          user: {
+            select: { id: true, name: true, email: true, accountStatus: true },
+          },
+        },
+        orderBy: { enrolledAt: 'desc' },
+      });
+
+      const roster = await Promise.all(
+        enrollments.map(async (e) => {
+          const completedCount = await prisma.lessonProgress.count({
+            where: {
+              userId: e.userId,
+              isCompleted: true,
+              lesson: {
+                module: { courseId: id },
+                publicationStatus: PublicationStatus.PUBLISHED,
+              },
+            },
+          });
+
+          const progressPercentage =
+            totalPublishedLessons > 0
+              ? Math.round((completedCount / totalPublishedLessons) * 100)
+              : 0;
+
+          return {
+            enrollmentId: e.id,
+            student: e.user,
+            status: e.status,
+            enrolledAt: e.enrolledAt,
+            completedAt: e.completedAt,
+            completedLessonsCount: completedCount,
+            totalLessonsCount: totalPublishedLessons,
+            progressPercentage,
+          };
+        })
+      );
+
+      ApiResponse.success(res, {
+        courseId: id,
+        courseTitle: course.title,
+        totalEnrollments: roster.length,
+        enrollments: roster,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
 };

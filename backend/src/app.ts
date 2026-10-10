@@ -7,6 +7,7 @@ import { authRouter } from './routes/authRoutes.js';
 import { adminRouter } from './routes/adminRoutes.js';
 import { programmeRouter } from './routes/programmeRoutes.js';
 import { courseRouter } from './routes/courseRoutes.js';
+import { instructorRouter } from './routes/instructorRoutes.js';
 import { lessonRouter } from './routes/lessonRoutes.js';
 import { quizRouter } from './routes/quizRoutes.js';
 import { progressRouter } from './routes/progressRoutes.js';
@@ -70,6 +71,10 @@ app.use('/api/v1/programmes', programmeRouter);
 // Course Catalogue, Curriculum & Enrollment Endpoints
 app.use('/api/courses', courseRouter);
 app.use('/api/v1/courses', courseRouter);
+
+// Instructor-specific Endpoints
+app.use('/api/instructor', instructorRouter);
+app.use('/api/v1/instructor', instructorRouter);
 
 // Lesson Learning Materials Endpoints
 app.use('/api/lessons', lessonRouter);
