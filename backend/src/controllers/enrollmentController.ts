@@ -8,11 +8,11 @@ import { logger } from '../utils/logger.js';
 export const enrollmentController = {
   async enrollInCourse(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const courseId = req.params.courseId as string;
+      const courseId = (req.params.courseId || req.params.id) as string;
       const currentUser = req.user!;
       let targetUserId = currentUser.id;
 
-      // Administrators may enroll another user directly
+      // Administrators may enroll another user directly, but non-admins ALWAYS derive targetUserId from server principal
       if (currentUser.role === Role.ADMIN && req.body.userId) {
         targetUserId = req.body.userId;
       }
@@ -42,65 +42,60 @@ export const enrollmentController = {
         throw ApiError.badRequest('Cannot enroll in a course that is not currently published.');
       }
 
-      // 3. Prevent duplicate active enrollments
-      const existingEnrollment = await prisma.enrollment.findUnique({
-        where: {
-          userId_courseId: {
-            userId: targetUserId,
-            courseId,
+      // 3. Atomically check and execute enrollment inside a database transaction
+      const { enrollment, isReactivation } = await prisma.$transaction(async (tx) => {
+        const existingEnrollment = await tx.enrollment.findUnique({
+          where: {
+            userId_courseId: {
+              userId: targetUserId,
+              courseId,
+            },
           },
-        },
-      });
+        });
 
-      if (existingEnrollment) {
-        if (existingEnrollment.status === EnrollmentStatus.ACTIVE) {
-          throw ApiError.conflict('User is already actively enrolled in this course.', 'ALREADY_ENROLLED');
+        if (existingEnrollment) {
+          if (existingEnrollment.status === EnrollmentStatus.ACTIVE) {
+            throw ApiError.conflict('User is already actively enrolled in this course.', 'ALREADY_ENROLLED');
+          }
+
+          // Reactivate dropped/completed enrollment
+          const reactivated = await tx.enrollment.update({
+            where: { id: existingEnrollment.id },
+            data: {
+              status: EnrollmentStatus.ACTIVE,
+              enrolledAt: new Date(),
+            },
+          });
+
+          return { enrollment: reactivated, isReactivation: true };
         }
 
-        // If previously completed or dropped, reactivate enrollment
-        const reactivated = await prisma.enrollment.update({
-          where: { id: existingEnrollment.id },
+        const newEnrollment = await tx.enrollment.create({
           data: {
+            userId: targetUserId,
+            courseId,
             status: EnrollmentStatus.ACTIVE,
-            enrolledAt: new Date(),
           },
         });
 
-        logger.info('Course enrollment reactivated', {
-          userId: targetUserId,
-          courseId,
-          enrollmentId: reactivated.id,
-        });
-
-        ApiResponse.success(
-          res,
-          { enrollment: reactivated, course },
-          'Enrollment reactivated successfully',
-          200
-        );
-        return;
-      }
-
-      // 4. Create new enrollment
-      const enrollment = await prisma.enrollment.create({
-        data: {
-          userId: targetUserId,
-          courseId,
-          status: EnrollmentStatus.ACTIVE,
-        },
+        return { enrollment: newEnrollment, isReactivation: false };
       });
 
-      logger.info('Student enrolled in course successfully', {
-        userId: targetUserId,
-        courseId,
-        enrollmentId: enrollment.id,
-      });
+      logger.info(
+        isReactivation ? 'Course enrollment reactivated' : 'Student enrolled in course successfully',
+        {
+          userId: targetUserId,
+          courseId,
+          enrollmentId: enrollment.id,
+          enrolledBy: currentUser.id,
+        }
+      );
 
       ApiResponse.success(
         res,
         { enrollment, course },
-        'Enrolled in course successfully',
-        201
+        isReactivation ? 'Enrollment reactivated successfully' : 'Enrolled in course successfully',
+        isReactivation ? 200 : 201
       );
     } catch (err) {
       next(err);
@@ -193,7 +188,7 @@ export const enrollmentController = {
 
   async getCourseProgress(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const courseId = req.params.courseId as string;
+      const courseId = (req.params.courseId || req.params.id) as string;
       const userId = req.user!.id;
 
       const enrollment = await prisma.enrollment.findUnique({
@@ -257,11 +252,25 @@ export const enrollmentController = {
 
   async markLessonComplete(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const courseId = req.params.courseId as string;
-      const lessonId = req.params.lessonId as string;
+      const lessonId = (req.params.lessonId || req.params.id) as string;
       const userId = req.user!.id;
 
-      // 1. Check active enrollment
+      // 1. Fetch lesson and determine course
+      const lesson = await prisma.lesson.findUnique({
+        where: { id: lessonId },
+        include: { module: true },
+      });
+
+      if (!lesson) {
+        throw ApiError.notFound(`Lesson with ID ${lessonId} not found.`);
+      }
+
+      const courseId = ((req.params.courseId as string) || lesson.module.courseId);
+      if (req.params.courseId && lesson.module.courseId !== (req.params.courseId as string)) {
+        throw ApiError.badRequest('Lesson does not belong to the specified course.');
+      }
+
+      // 2. Check active enrollment
       const enrollment = await prisma.enrollment.findUnique({
         where: {
           userId_courseId: {
@@ -278,90 +287,90 @@ export const enrollmentController = {
         );
       }
 
-      // 2. Check lesson belongs to this course
-      const lesson = await prisma.lesson.findUnique({
-        where: { id: lessonId },
-        include: { module: true },
-      });
-
-      if (!lesson || lesson.module.courseId !== courseId) {
-        throw ApiError.badRequest('Lesson does not belong to the specified course.');
-      }
-
-      // 3. Upsert lesson progress
-      const progressRecord = await prisma.lessonProgress.upsert({
-        where: {
-          userId_lessonId: {
+      // 3. Atomically upsert progress and update course completion status inside a transaction
+      const transactionResult = await prisma.$transaction(async (tx) => {
+        const progressRecord = await tx.lessonProgress.upsert({
+          where: {
+            userId_lessonId: {
+              userId,
+              lessonId,
+            },
+          },
+          update: {
+            isCompleted: true,
+            completedAt: new Date(),
+          },
+          create: {
             userId,
             lessonId,
-          },
-        },
-        update: {
-          isCompleted: true,
-          completedAt: new Date(),
-        },
-        create: {
-          userId,
-          lessonId,
-          isCompleted: true,
-          completedAt: new Date(),
-        },
-      });
-
-      // 4. Recalculate course completion percentage
-      const totalPublishedLessons = await prisma.lesson.count({
-        where: {
-          module: { courseId },
-          publicationStatus: PublicationStatus.PUBLISHED,
-        },
-      });
-
-      const completedLessonsCount = await prisma.lessonProgress.count({
-        where: {
-          userId,
-          isCompleted: true,
-          lesson: {
-            module: { courseId },
-            publicationStatus: PublicationStatus.PUBLISHED,
-          },
-        },
-      });
-
-      const progressPercentage =
-        totalPublishedLessons > 0
-          ? Math.round((completedLessonsCount / totalPublishedLessons) * 100)
-          : 100;
-
-      const isCourseCompleted =
-        totalPublishedLessons > 0 && completedLessonsCount >= totalPublishedLessons;
-
-      // 5. If all published lessons are completed, mark enrollment as COMPLETED
-      if (isCourseCompleted && enrollment.status !== EnrollmentStatus.COMPLETED) {
-        await prisma.enrollment.update({
-          where: { id: enrollment.id },
-          data: {
-            status: EnrollmentStatus.COMPLETED,
+            isCompleted: true,
             completedAt: new Date(),
           },
         });
 
-        logger.info('Student completed course successfully', {
-          userId,
-          courseId,
-          completedLessonsCount,
+        // Calculate course completion
+        const totalPublishedLessons = await tx.lesson.count({
+          where: {
+            module: { courseId },
+            publicationStatus: PublicationStatus.PUBLISHED,
+          },
         });
-      }
+
+        const completedLessonsCount = await tx.lessonProgress.count({
+          where: {
+            userId,
+            isCompleted: true,
+            lesson: {
+              module: { courseId },
+              publicationStatus: PublicationStatus.PUBLISHED,
+            },
+          },
+        });
+
+        const progressPercentage =
+          totalPublishedLessons > 0
+            ? Math.round((completedLessonsCount / totalPublishedLessons) * 100)
+            : 100;
+
+        const isCourseCompleted =
+          totalPublishedLessons > 0 && completedLessonsCount >= totalPublishedLessons;
+
+        if (isCourseCompleted && enrollment.status !== EnrollmentStatus.COMPLETED) {
+          await tx.enrollment.update({
+            where: { id: enrollment.id },
+            data: {
+              status: EnrollmentStatus.COMPLETED,
+              completedAt: new Date(),
+            },
+          });
+        }
+
+        return {
+          progressRecord,
+          totalPublishedLessons,
+          completedLessonsCount,
+          progressPercentage,
+          isCourseCompleted,
+        };
+      });
+
+      logger.info('Lesson completed', {
+        userId,
+        courseId,
+        lessonId,
+        progressPercentage: transactionResult.progressPercentage,
+      });
 
       ApiResponse.success(
         res,
         {
-          lessonProgress: progressRecord,
+          lessonProgress: transactionResult.progressRecord,
           courseId,
           lessonId,
-          completedLessonsCount,
-          totalLessonsCount: totalPublishedLessons,
-          progressPercentage,
-          isCourseCompleted,
+          completedLessonsCount: transactionResult.completedLessonsCount,
+          totalLessonsCount: transactionResult.totalPublishedLessons,
+          progressPercentage: transactionResult.progressPercentage,
+          isCourseCompleted: transactionResult.isCourseCompleted,
         },
         'Lesson marked as completed'
       );

@@ -49,3 +49,6 @@ Thumbs.db
 dev-db/
 backend/dev-db/
 
+# Uploads and user-uploaded file assets
+uploads/
+backend/uploads/

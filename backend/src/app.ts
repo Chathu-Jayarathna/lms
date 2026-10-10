@@ -8,7 +8,10 @@ import { adminRouter } from './routes/adminRoutes.js';
 import { programmeRouter } from './routes/programmeRoutes.js';
 import { courseRouter } from './routes/courseRoutes.js';
 import { instructorRouter } from './routes/instructorRoutes.js';
+import { studentRouter } from './routes/studentRoutes.js';
+import { moduleRouter } from './routes/moduleRoutes.js';
 import { lessonRouter } from './routes/lessonRoutes.js';
+import { uploadRouter } from './routes/uploadRoutes.js';
 import { quizRouter } from './routes/quizRoutes.js';
 import { progressRouter } from './routes/progressRoutes.js';
 import { aiRouter } from './routes/aiRoutes.js';
@@ -76,9 +79,21 @@ app.use('/api/v1/courses', courseRouter);
 app.use('/api/instructor', instructorRouter);
 app.use('/api/v1/instructor', instructorRouter);
 
+// Student-specific Endpoints
+app.use('/api/student', studentRouter);
+app.use('/api/v1/student', studentRouter);
+
+// Course Modules Endpoints
+app.use('/api/modules', moduleRouter);
+app.use('/api/v1/modules', moduleRouter);
+
 // Lesson Learning Materials Endpoints
 app.use('/api/lessons', lessonRouter);
 app.use('/api/v1/lessons', lessonRouter);
+
+// Secure Learning Material Upload & Download Endpoints
+app.use('/api/uploads', uploadRouter);
+app.use('/api/v1/uploads', uploadRouter);
 
 // Quiz & Assessment Endpoints
 app.use('/api/quizzes', quizRouter);

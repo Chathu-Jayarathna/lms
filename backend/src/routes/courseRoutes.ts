@@ -16,7 +16,9 @@ import {
 import {
   createModuleSchema,
   updateModuleSchema,
+  reorderModulesSchema,
   createLessonSchema,
+  reorderLessonsSchema,
 } from '../validations/curriculumValidation.js';
 import { adminEnrollSchema } from '../validations/enrollmentValidation.js';
 import { createQuizSchema } from '../validations/quizValidation.js';
@@ -137,6 +139,23 @@ courseRouter.put(
   curriculumController.updateModule
 );
 
+courseRouter.patch(
+  '/:courseId/modules/:moduleId',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(updateModuleSchema),
+  curriculumController.updateModule
+);
+
+// Reorder modules in a course (Author Instructor or Admin)
+courseRouter.post(
+  '/:courseId/modules/reorder',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(reorderModulesSchema),
+  curriculumController.reorderModules
+);
+
 // Delete module in a course (Author Instructor or Admin)
 courseRouter.delete(
   '/:courseId/modules/:moduleId',
@@ -146,7 +165,7 @@ courseRouter.delete(
 );
 
 // -------------------------------------------------------------
-// Lesson Creation under Course & Module
+// Lesson Creation & Reordering under Course & Module
 // -------------------------------------------------------------
 
 // Create lesson inside a specific module (Author Instructor or Admin)
@@ -156,6 +175,15 @@ courseRouter.post(
   requireRole(Role.INSTRUCTOR, Role.ADMIN),
   validate(createLessonSchema),
   curriculumController.createLesson
+);
+
+// Reorder lessons inside a specific module (Author Instructor or Admin)
+courseRouter.post(
+  '/:courseId/modules/:moduleId/lessons/reorder',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(reorderLessonsSchema),
+  curriculumController.reorderLessons
 );
 
 // -------------------------------------------------------------

@@ -20,6 +20,29 @@ export const updateModuleSchema = z.object({
     .optional(),
   description: z.string().trim().optional(),
   ordering: z.coerce.number().int().min(1, 'Ordering must be a positive integer.').optional(),
+  publicationStatus: z.nativeEnum(PublicationStatus).optional(),
+});
+
+export const reorderModulesSchema = z.object({
+  modules: z
+    .array(
+      z.object({
+        moduleId: z.string().min(1, 'moduleId is required'),
+        ordering: z.coerce.number().int().min(1, 'Ordering must be a positive integer'),
+      })
+    )
+    .min(1, 'At least one module must be specified for reordering.'),
+});
+
+export const reorderLessonsSchema = z.object({
+  lessons: z
+    .array(
+      z.object({
+        lessonId: z.string().min(1, 'lessonId is required'),
+        ordering: z.coerce.number().int().min(1, 'Ordering must be a positive integer'),
+      })
+    )
+    .min(1, 'At least one lesson must be specified for reordering.'),
 });
 
 export const createLessonSchema = z.object({
