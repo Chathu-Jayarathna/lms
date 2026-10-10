@@ -15,6 +15,17 @@ async function bootstrap() {
   const dbHealth = await checkDatabaseConnection();
   if (dbHealth.isConnected) {
     console.log(`[TGL LMS] Database connected successfully (latency: ${dbHealth.latencyMs ?? 0}ms)`);
+    if (env.NODE_ENV !== 'production') {
+      try {
+        console.log('[TGL LMS] Ensuring development test accounts and seed records exist...');
+        const { prisma } = await import('./lib/prisma.js');
+        const { seedDatabase } = await import('../prisma/seed.js');
+        await seedDatabase(prisma);
+        console.log('[TGL LMS] Development test accounts and seed records verified.');
+      } catch (err) {
+        console.warn('[TGL LMS] Dev auto-seed notice:', err);
+      }
+    }
   } else {
     console.warn(`[TGL LMS] Database warning: ${dbHealth.error || 'Connection failed'}`);
   }

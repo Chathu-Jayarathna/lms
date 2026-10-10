@@ -1,5 +1,12 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
 import { PrismaClient, Role, AccountStatus, ProgrammeType, ProgrammeStatus, PublicationStatus, EnrollmentStatus, ContentType, QuestionType, AIRole, NotificationType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const prisma = new PrismaClient();
 
@@ -77,6 +84,47 @@ export async function seedDatabase(client = prisma) {
       name: 'Samira Chen (Student)',
       email: 'dev.student.sam@test.tgl.local',
       passwordHash: defaultPasswordHash,
+      role: Role.STUDENT,
+      accountStatus: AccountStatus.ACTIVE,
+    },
+  });
+
+  const uiPasswordHash = bcrypt.hashSync('Password123!', 10);
+
+  await client.user.upsert({
+    where: { email: 'admin@tgl.local' },
+    update: { passwordHash: uiPasswordHash },
+    create: {
+      id: '12121212-1212-4212-8212-121212121212',
+      name: 'Platform Administrator',
+      email: 'admin@tgl.local',
+      passwordHash: uiPasswordHash,
+      role: Role.ADMIN,
+      accountStatus: AccountStatus.ACTIVE,
+    },
+  });
+
+  await client.user.upsert({
+    where: { email: 'instructor@tgl.local' },
+    update: { passwordHash: uiPasswordHash },
+    create: {
+      id: '13131313-1313-4313-8313-131313131313',
+      name: 'Sarah Connor (Lead Instructor)',
+      email: 'instructor@tgl.local',
+      passwordHash: uiPasswordHash,
+      role: Role.INSTRUCTOR,
+      accountStatus: AccountStatus.ACTIVE,
+    },
+  });
+
+  await client.user.upsert({
+    where: { email: 'student@tgl.local' },
+    update: { passwordHash: uiPasswordHash },
+    create: {
+      id: '14141414-1414-4414-8414-141414141414',
+      name: 'Jordan Lee (Student Learner)',
+      email: 'student@tgl.local',
+      passwordHash: uiPasswordHash,
       role: Role.STUDENT,
       accountStatus: AccountStatus.ACTIVE,
     },
@@ -352,8 +400,10 @@ export async function seedDatabase(client = prisma) {
 
   // 9. Seed Audit Log
   console.log('[Seed] Recording audit log entry...');
-  await client.auditLog.create({
-    data: {
+  await client.auditLog.upsert({
+    where: { id: '20202020-2020-4020-8020-202020202020' },
+    update: {},
+    create: {
       id: '20202020-2020-4020-8020-202020202020',
       actorId: admin.id,
       action: 'SYSTEM_DEV_SEED_EXECUTED',

@@ -1,8 +1,13 @@
 import net from 'net';
 import path from 'path';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
 import { PGlite } from '@electric-sql/pglite';
 import { createServer } from 'pglite-server';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const backendDir = path.resolve(__dirname, '..');
 
 function isPortListening(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -33,7 +38,7 @@ export async function ensureDatabaseServerRunning(): Promise<void> {
   console.log('[TGL LMS] No external PostgreSQL server running on port 5432.');
   console.log('[TGL LMS] Starting embedded persistent development PostgreSQL server (PGlite)...');
 
-  const dbDir = path.resolve(process.cwd(), 'dev-db');
+  const dbDir = path.resolve(backendDir, 'dev-db');
   const db = new PGlite(dbDir);
   await db.waitReady;
 
@@ -45,7 +50,7 @@ export async function ensureDatabaseServerRunning(): Promise<void> {
   if (tableCheck.rows.length === 0) {
     console.log('[TGL LMS] Initializing fresh database schema from migration SQL...');
     const migrationPath = path.resolve(
-      process.cwd(),
+      backendDir,
       'prisma/migrations/20261009183000_init/migration.sql'
     );
 
