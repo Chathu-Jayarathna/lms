@@ -216,6 +216,13 @@ courseRouter.post(
 // Course Quizzes & Course Analytics
 // -------------------------------------------------------------
 
+// List quizzes for course (Students get published; Instructor/Admin get all)
+courseRouter.get(
+  '/:courseId/quizzes',
+  authenticateUser,
+  quizController.listCourseQuizzes
+);
+
 // Create quiz for course (Author Instructor or Admin)
 courseRouter.post(
   '/:courseId/quizzes',

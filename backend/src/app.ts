@@ -13,6 +13,7 @@ import { moduleRouter } from './routes/moduleRoutes.js';
 import { lessonRouter } from './routes/lessonRoutes.js';
 import { uploadRouter } from './routes/uploadRoutes.js';
 import { quizRouter } from './routes/quizRoutes.js';
+import { attemptRouter } from './routes/attemptRoutes.js';
 import { progressRouter } from './routes/progressRoutes.js';
 import { aiRouter } from './routes/aiRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
@@ -98,6 +99,10 @@ app.use('/api/v1/uploads', uploadRouter);
 // Quiz & Assessment Endpoints
 app.use('/api/quizzes', quizRouter);
 app.use('/api/v1/quizzes', quizRouter);
+
+// Student Quiz Attempt Drafts & Submissions
+app.use('/api/attempts', attemptRouter);
+app.use('/api/v1/attempts', attemptRouter);
 
 // Student Progress & Employability Analytics Endpoints
 app.use('/api/progress', progressRouter);

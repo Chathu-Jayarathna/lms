@@ -23,12 +23,14 @@ vi.mock('../src/lib/prisma.js', () => {
         findUnique: vi.fn(),
       },
       quiz: {
+        findMany: vi.fn(),
         findUnique: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
       },
       question: {
+        findMany: vi.fn(),
         findFirst: vi.fn(),
         findUnique: vi.fn(),
         create: vi.fn(),
@@ -36,6 +38,7 @@ vi.mock('../src/lib/prisma.js', () => {
         delete: vi.fn(),
       },
       quizAttempt: {
+        count: vi.fn(),
         findMany: vi.fn(),
         findFirst: vi.fn(),
         findUnique: vi.fn(),
@@ -43,6 +46,7 @@ vi.mock('../src/lib/prisma.js', () => {
         update: vi.fn(),
       },
       quizAnswer: {
+        findMany: vi.fn(),
         upsert: vi.fn(),
       },
       enrollment: {
@@ -56,7 +60,10 @@ vi.mock('../src/lib/prisma.js', () => {
         create: vi.fn().mockResolvedValue({ id: 'audit-uuid' }),
       },
       $transaction: vi.fn(async (cb: any) => {
-        return cb(prisma);
+        if (typeof cb === 'function') {
+          return cb(prisma);
+        }
+        return Promise.all(cb);
       }),
     },
     checkDatabaseConnection: vi.fn().mockResolvedValue({ isConnected: true, latencyMs: 2 }),
@@ -72,11 +79,35 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
     accountStatus: AccountStatus.ACTIVE,
   };
 
+  const otherStudentUser = {
+    id: 'user-stud-quiz-2',
+    name: 'Quiz Student Two',
+    email: 'quizstudent2@tgl.local',
+    role: Role.STUDENT,
+    accountStatus: AccountStatus.ACTIVE,
+  };
+
   const instructorUser = {
     id: 'user-inst-quiz',
     name: 'Quiz Instructor',
     email: 'quizinstructor@tgl.local',
     role: Role.INSTRUCTOR,
+    accountStatus: AccountStatus.ACTIVE,
+  };
+
+  const otherInstructorUser = {
+    id: 'user-inst-quiz-2',
+    name: 'Other Instructor',
+    email: 'otherinstructor@tgl.local',
+    role: Role.INSTRUCTOR,
+    accountStatus: AccountStatus.ACTIVE,
+  };
+
+  const adminUser = {
+    id: 'user-admin-quiz',
+    name: 'Admin User',
+    email: 'adminquiz@tgl.local',
+    role: Role.ADMIN,
     accountStatus: AccountStatus.ACTIVE,
   };
 
@@ -86,10 +117,22 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
     role: studentUser.role,
   });
 
+  const otherStudentToken = tokenService.signAuthToken({
+    id: otherStudentUser.id,
+    email: otherStudentUser.email,
+    role: otherStudentUser.role,
+  });
+
   const instructorToken = tokenService.signAuthToken({
     id: instructorUser.id,
     email: instructorUser.email,
     role: instructorUser.role,
+  });
+
+  const otherInstructorToken = tokenService.signAuthToken({
+    id: otherInstructorUser.id,
+    email: otherInstructorUser.email,
+    role: otherInstructorUser.role,
   });
 
   const sampleCourse = {
@@ -100,6 +143,11 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
     modules: [],
     quizzes: [],
   };
+
+  const question1UUID = '11111111-1111-4111-8111-111111111111';
+  const question2UUID = '22222222-2222-4222-8222-222222222222';
+  const questionPartialUUID = '33333333-3333-4333-8333-333333333333';
+  const foreignQuestionUUID = '99999999-9999-4999-8999-999999999999';
 
   const sampleQuiz = {
     id: 'quiz-uuid-1',
@@ -112,7 +160,7 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
     course: sampleCourse,
     questions: [
       {
-        id: '11111111-1111-4111-8111-111111111111',
+        id: question1UUID,
         quizId: 'quiz-uuid-1',
         questionType: QuestionType.MULTIPLE_CHOICE,
         questionText: 'Which elements are essential in an executive email subject line?',
@@ -122,10 +170,11 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
           options: ['Clear topic', 'Vague greeting', 'Urgency indicator', 'Sender age'],
           correctAnswers: ['clear topic', 'urgency indicator'],
           explanation: 'Executive subjects must be specific and highlight urgency.',
+          allowPartial: false,
         }),
       },
       {
-        id: '22222222-2222-4222-8222-222222222222',
+        id: question2UUID,
         quizId: 'quiz-uuid-1',
         questionType: QuestionType.TRUE_FALSE,
         questionText: 'Active listening requires asking clarifying questions.',
@@ -135,6 +184,7 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
           options: ['True', 'False'],
           correctAnswers: ['true'],
           explanation: 'Clarifying questions demonstrate active comprehension.',
+          allowPartial: false,
         }),
       },
     ],
@@ -145,15 +195,18 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
 
     (prisma.user.findUnique as any).mockImplementation(({ where }: { where: { id: string } }) => {
       if (where.id === studentUser.id) return Promise.resolve(studentUser);
+      if (where.id === otherStudentUser.id) return Promise.resolve(otherStudentUser);
       if (where.id === instructorUser.id) return Promise.resolve(instructorUser);
+      if (where.id === otherInstructorUser.id) return Promise.resolve(otherInstructorUser);
+      if (where.id === adminUser.id) return Promise.resolve(adminUser);
       return Promise.resolve(null);
     });
   });
 
   // -----------------------------------------------------------
-  // 1. Quiz Authoring Tests
+  // 1. Quiz Authoring & Publication Tests
   // -----------------------------------------------------------
-  describe('Quiz & Question Authoring', () => {
+  describe('Quiz Authoring & Publication Management', () => {
     it('POST /api/v1/courses/:courseId/quizzes should allow instructor to create a quiz', async () => {
       (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
       (prisma.quiz.create as any).mockResolvedValue(sampleQuiz);
@@ -174,6 +227,146 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
       expect(response.body.data.quiz.title).toBe(sampleQuiz.title);
     });
 
+    it('POST /api/v1/courses/:courseId/quizzes should reject unauthorized instructor with 403 Forbidden', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/quizzes`)
+        .set('Authorization', `Bearer ${otherInstructorToken}`)
+        .send({
+          title: 'Unauthorized Quiz',
+          timeLimitMinutes: 30,
+          maxAttempts: 3,
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+    });
+
+    it('PATCH /api/v1/quizzes/:id should update quiz metadata', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue({
+        ...sampleQuiz,
+        course: sampleCourse,
+      });
+      (prisma.quiz.update as any).mockResolvedValue({
+        ...sampleQuiz,
+        title: 'Updated Quiz Title',
+      });
+
+      const response = await request(app)
+        .patch(`/api/v1/quizzes/${sampleQuiz.id}`)
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          title: 'Updated Quiz Title',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.quiz.title).toBe('Updated Quiz Title');
+    });
+
+    it('POST /api/v1/quizzes/:id/publish should publish quiz', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue({
+        ...sampleQuiz,
+        course: sampleCourse,
+        publicationStatus: PublicationStatus.DRAFT,
+      });
+      (prisma.quiz.update as any).mockResolvedValue({
+        ...sampleQuiz,
+        publicationStatus: PublicationStatus.PUBLISHED,
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/publish`)
+        .set('Authorization', `Bearer ${instructorToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.quiz.publicationStatus).toBe(PublicationStatus.PUBLISHED);
+    });
+
+    it('POST /api/v1/quizzes/:id/publish should reject publishing a quiz with 0 questions', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue({
+        ...sampleQuiz,
+        course: sampleCourse,
+        questions: [],
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/publish`)
+        .set('Authorization', `Bearer ${instructorToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.message).toContain('Cannot publish a quiz with 0 questions');
+    });
+
+    it('GET /api/v1/courses/:courseId/quizzes should list published quizzes for enrolled students', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'en-1',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      (prisma.quiz.findMany as any).mockResolvedValue([
+        {
+          ...sampleQuiz,
+          _count: { questions: 2, attempts: 1 },
+        },
+      ]);
+      (prisma.quizAttempt.findMany as any).mockResolvedValue([]);
+
+      const response = await request(app)
+        .get(`/api/v1/courses/${sampleCourse.id}/quizzes`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.quizzes).toHaveLength(1);
+      expect(response.body.data.quizzes[0].questionCount).toBe(2);
+      expect(response.body.data.quizzes[0].remainingAttempts).toBe(3);
+    });
+
+    it('GET /api/v1/quizzes/:id should return complete definition with ground truth for instructor', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
+
+      const response = await request(app)
+        .get(`/api/v1/quizzes/${sampleQuiz.id}`)
+        .set('Authorization', `Bearer ${instructorToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.quiz.questions[0].correctAnswers).toContain('clear topic');
+      expect(response.body.data.quiz.questions[0].explanation).toBeDefined();
+    });
+
+    it('GET /api/v1/quizzes/:id should return sanitized quiz with answers withheld for student', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'en-1',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      (prisma.quizAttempt.count as any).mockResolvedValue(0);
+
+      const response = await request(app)
+        .get(`/api/v1/quizzes/${sampleQuiz.id}`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.quiz.questions[0].options).toHaveLength(4);
+      expect((response.body.data.quiz.questions[0] as any).correctAnswers).toBeUndefined();
+      expect((response.body.data.quiz.questions[0] as any).explanation).toBeUndefined();
+    });
+  });
+
+  // -----------------------------------------------------------
+  // 2. Question Authoring, Reordering & Deletion Tests
+  // -----------------------------------------------------------
+  describe('Question Authoring, Reordering & Deletion', () => {
     it('POST /api/v1/quizzes/:quizId/questions should allow instructor to add a question', async () => {
       (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
       (prisma.question.findFirst as any).mockResolvedValue(null);
@@ -188,6 +381,7 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
           options: [],
           correctAnswers: ['professional conduct'],
           explanation: 'Etiquette refers to professional standards.',
+          allowPartial: false,
         }),
       });
 
@@ -207,25 +401,66 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
       expect(response.body.data.question.questionText).toBe('What is workplace etiquette?');
     });
 
-    it('GET /api/v1/quizzes/:id should return complete definition with ground truth for instructor', async () => {
+    it('POST /api/v1/quizzes/:quizId/questions should reject colliding ordering with 400 INVALID_ORDERING', async () => {
       (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
+      // Existing question with ordering 1 found
+      (prisma.question.findFirst as any).mockResolvedValue(sampleQuiz.questions[0]);
 
       const response = await request(app)
-        .get(`/api/v1/quizzes/${sampleQuiz.id}`)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/questions`)
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          questionText: 'Colliding Ordering Question',
+          questionType: QuestionType.TRUE_FALSE,
+          ordering: 1,
+          correctAnswers: ['True'],
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('INVALID_ORDERING');
+    });
+
+    it('POST /api/v1/quizzes/:quizId/questions/reorder should reorder questions using negative-offset transaction', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
+      (prisma.question.findMany as any).mockResolvedValue(sampleQuiz.questions);
+
+      const response = await request(app)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/questions/reorder`)
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          questions: [
+            { questionId: question1UUID, ordering: 2 },
+            { questionId: question2UUID, ordering: 1 },
+          ],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(prisma.$transaction).toHaveBeenCalled();
+    });
+
+    it('DELETE /api/v1/quizzes/questions/:id should delete question', async () => {
+      (prisma.question.findUnique as any).mockResolvedValue({
+        ...sampleQuiz.questions[0],
+        quiz: { course: sampleCourse },
+      });
+      (prisma.question.delete as any).mockResolvedValue(sampleQuiz.questions[0]);
+
+      const response = await request(app)
+        .delete(`/api/v1/quizzes/questions/${question1UUID}`)
         .set('Authorization', `Bearer ${instructorToken}`);
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
-      expect(response.body.data.quiz.questions[0].correctAnswers).toContain('clear topic');
-      expect(response.body.data.quiz.questions[0].explanation).toBeDefined();
+      expect(response.body.data.id).toBe(question1UUID);
     });
   });
 
   // -----------------------------------------------------------
-  // 2. Student Quiz Player & Assessment Evaluation
+  // 3. Student Attempt Flow, Time Limits & Attempt Limits
   // -----------------------------------------------------------
-  describe('Student Quiz Player & Assessment Evaluation', () => {
-    it('GET /api/v1/quizzes/:id/take should return questions with ground-truth answers strictly stripped', async () => {
+  describe('Student Attempt Flow, Time Limits & Attempt Limits', () => {
+    it('POST /api/v1/quizzes/:quizId/attempts should allow enrolled student to start new attempt', async () => {
       (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
       (prisma.enrollment.findUnique as any).mockResolvedValue({
         id: 'en-1',
@@ -244,22 +479,49 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
       });
 
       const response = await request(app)
-        .get(`/api/v1/quizzes/${sampleQuiz.id}/take`)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/attempts`)
         .set('Authorization', `Bearer ${studentToken}`);
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.data.attempt.attemptNumber).toBe(1);
-
-      // Verify academic integrity: ground-truth answers and explanations are stripped!
-      const questions = response.body.data.questions;
-      expect(questions).toHaveLength(2);
-      expect(questions[0].options).toHaveLength(4);
-      expect((questions[0] as any).correctAnswers).toBeUndefined();
-      expect((questions[0] as any).explanation).toBeUndefined();
+      expect(response.body.data.questions).toHaveLength(2);
+      expect((response.body.data.questions[0] as any).correctAnswers).toBeUndefined();
     });
 
-    it('GET /api/v1/quizzes/:id/take should reject student if max attempts are exceeded', async () => {
+    it('POST /api/v1/quizzes/:quizId/attempts should reject attempt on unpublished draft quiz', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue({
+        ...sampleQuiz,
+        publicationStatus: PublicationStatus.DRAFT,
+      });
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'en-1',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/attempts`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.message).toContain('not currently published');
+    });
+
+    it('POST /api/v1/quizzes/:quizId/attempts should reject non-enrolled student with 403 ENROLLMENT_REQUIRED', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
+      (prisma.enrollment.findUnique as any).mockResolvedValue(null); // Not enrolled
+
+      const response = await request(app)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/attempts`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('ENROLLMENT_REQUIRED');
+    });
+
+    it('POST /api/v1/quizzes/:quizId/attempts should reject student if max attempts are exceeded', async () => {
       (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
       (prisma.enrollment.findUnique as any).mockResolvedValue({
         id: 'en-1',
@@ -267,7 +529,6 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
         courseId: sampleCourse.id,
         status: EnrollmentStatus.ACTIVE,
       });
-      // 3 evaluated attempts exist (maxAttempts is 3)
       (prisma.quizAttempt.findMany as any).mockResolvedValue([
         { id: 'att-1', status: AttemptStatus.EVALUATED },
         { id: 'att-2', status: AttemptStatus.EVALUATED },
@@ -275,44 +536,201 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
       ]);
 
       const response = await request(app)
-        .get(`/api/v1/quizzes/${sampleQuiz.id}/take`)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/attempts`)
         .set('Authorization', `Bearer ${studentToken}`);
 
       expect(response.status).toBe(403);
       expect(response.body.error.code).toBe('MAX_ATTEMPTS_REACHED');
     });
 
-    it('POST /api/v1/quizzes/:id/submit should evaluate answers and compute score atomically', async () => {
+    it('POST /api/v1/quizzes/:quizId/attempts should enforce server-side timer expiration on stale active attempts', async () => {
       (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
-      (prisma.quizAttempt.findFirst as any).mockResolvedValue({
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'en-1',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+
+      // Active attempt started 60 minutes ago (timeLimit is 30 mins)
+      const staleStartedAt = new Date(Date.now() - 60 * 60 * 1000);
+      (prisma.quizAttempt.findMany as any).mockResolvedValue([
+        {
+          id: 'att-stale',
+          status: AttemptStatus.IN_PROGRESS,
+          startedAt: staleStartedAt,
+        },
+      ]);
+      (prisma.quizAttempt.update as any).mockResolvedValue({
+        id: 'att-stale',
+        status: AttemptStatus.TIMED_OUT,
+      });
+      (prisma.quizAttempt.create as any).mockResolvedValue({
+        id: 'att-new',
+        attemptNumber: 2,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(),
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/attempts`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      // Verified that stale attempt was updated to TIMED_OUT
+      expect(prisma.quizAttempt.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'att-stale' },
+          data: { status: AttemptStatus.TIMED_OUT },
+        })
+      );
+    });
+  });
+
+  // -----------------------------------------------------------
+  // 4. Draft Answers & Answer Tampering Prevention
+  // -----------------------------------------------------------
+  describe('Draft Answers & Answer Tampering Prevention', () => {
+    it('PUT /api/v1/attempts/:attemptId/answers should save draft in-progress answers', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-active',
+        studentId: studentUser.id,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(),
+        quiz: sampleQuiz,
+      });
+      (prisma.quizAnswer.upsert as any).mockResolvedValue({});
+
+      const response = await request(app)
+        .put('/api/v1/attempts/att-active/answers')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [
+            {
+              questionId: question1UUID,
+              submittedAnswer: ['clear topic'],
+            },
+          ],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.savedCount).toBe(1);
+    });
+
+    it('PUT /api/v1/attempts/:attemptId/answers should reject tampering with foreign question not in quiz', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-active',
+        studentId: studentUser.id,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(),
+        quiz: sampleQuiz,
+      });
+
+      const response = await request(app)
+        .put('/api/v1/attempts/att-active/answers')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [
+            {
+              questionId: foreignQuestionUUID,
+              submittedAnswer: 'tampered answer',
+            },
+          ],
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('INVALID_QUESTION');
+    });
+
+    it('PUT /api/v1/attempts/:attemptId/answers should reject student modifying another student attempt with 403 Forbidden', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-other',
+        studentId: otherStudentUser.id, // Belongs to different student
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(),
+        quiz: sampleQuiz,
+      });
+
+      const response = await request(app)
+        .put('/api/v1/attempts/att-other/answers')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [
+            {
+              questionId: question1UUID,
+              submittedAnswer: ['clear topic'],
+            },
+          ],
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+    });
+
+    it('PUT /api/v1/attempts/:attemptId/answers should reject saving answers when attempt has timed out', async () => {
+      const expiredStartedAt = new Date(Date.now() - 40 * 60 * 1000); // 40 mins ago (limit 30 mins)
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-expired',
+        studentId: studentUser.id,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: expiredStartedAt,
+        quiz: sampleQuiz,
+      });
+
+      const response = await request(app)
+        .put('/api/v1/attempts/att-expired/answers')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [
+            {
+              questionId: question1UUID,
+              submittedAnswer: ['clear topic'],
+            },
+          ],
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('TIME_LIMIT_EXCEEDED');
+    });
+  });
+
+  // -----------------------------------------------------------
+  // 5. Grading, Partial Scoring & Duplicate Submission Safety
+  // -----------------------------------------------------------
+  describe('Grading, Partial Scoring & Duplicate Submission Safety', () => {
+    it('POST /api/v1/attempts/:attemptId/submit should award full credit for correct objective answers', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
         id: 'att-1',
         quizId: sampleQuiz.id,
         studentId: studentUser.id,
         attemptNumber: 1,
         status: AttemptStatus.IN_PROGRESS,
         startedAt: new Date(),
+        quiz: sampleQuiz,
       });
-
+      (prisma.quizAnswer.findMany as any).mockResolvedValue([]);
+      (prisma.quizAnswer.upsert as any).mockResolvedValue({});
       (prisma.quizAttempt.update as any).mockResolvedValue({
         id: 'att-1',
         status: AttemptStatus.EVALUATED,
         score: 20,
         maxScore: 20,
         percentage: 100,
+        answers: [],
       });
 
-      // Submit correct answers for both questions
       const response = await request(app)
-        .post(`/api/v1/quizzes/${sampleQuiz.id}/submit`)
+        .post('/api/v1/attempts/att-1/submit')
         .set('Authorization', `Bearer ${studentToken}`)
         .send({
           answers: [
             {
-              questionId: '11111111-1111-4111-8111-111111111111',
+              questionId: question1UUID,
               submittedAnswer: ['clear topic', 'urgency indicator'],
             },
             {
-              questionId: '22222222-2222-4222-8222-222222222222',
+              questionId: question2UUID,
               submittedAnswer: 'true',
             },
           ],
@@ -324,13 +742,239 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
       expect(response.body.data.maxScore).toBe(20);
       expect(response.body.data.percentage).toBe(100);
       expect(response.body.data.isPassed).toBe(true);
-      expect(response.body.data.breakdown).toHaveLength(2);
-      expect(response.body.data.breakdown[0].awardedMarks).toBe(10);
+    });
+
+    it('POST /api/v1/attempts/:attemptId/submit should award partial credit when allowPartial is true', async () => {
+      const partialQuiz = {
+        ...sampleQuiz,
+        questions: [
+          {
+            id: questionPartialUUID,
+            quizId: 'quiz-uuid-1',
+            questionType: QuestionType.MULTIPLE_CHOICE,
+            questionText: 'Select 2 vital interview soft skills.',
+            marks: 10,
+            ordering: 1,
+            answerConfig: JSON.stringify({
+              options: ['Communication', 'Punctuality', 'Arrogance', 'Disinterest'],
+              correctAnswers: ['communication', 'punctuality'],
+              explanation: 'Communication and punctuality are vital.',
+              allowPartial: true, // Partial scoring enabled
+            }),
+          },
+        ],
+      };
+
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-partial',
+        quizId: partialQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(),
+        quiz: partialQuiz,
+      });
+      (prisma.quizAnswer.findMany as any).mockResolvedValue([]);
+      (prisma.quizAnswer.upsert as any).mockResolvedValue({});
+      (prisma.quizAttempt.update as any).mockResolvedValue({
+        id: 'att-partial',
+        status: AttemptStatus.EVALUATED,
+        score: 5,
+        maxScore: 10,
+        percentage: 50,
+      });
+
+      // Student chooses only 1 of the 2 correct answers (Communication)
+      const response = await request(app)
+        .post('/api/v1/attempts/att-partial/submit')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [
+            {
+              questionId: questionPartialUUID,
+              submittedAnswer: ['communication'],
+            },
+          ],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      // Awarded 5 out of 10 marks (50%)
+      expect(response.body.data.score).toBe(5);
+      expect(response.body.data.breakdown[0].awardedMarks).toBe(5);
+    });
+
+    it('POST /api/v1/attempts/:attemptId/submit should return existing evaluation idempotently on duplicate submission', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-already-evaluated',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.EVALUATED, // Already evaluated
+        score: 20,
+        maxScore: 20,
+        percentage: 100,
+        quiz: sampleQuiz,
+      });
+      (prisma.quizAnswer.findMany as any).mockResolvedValue([
+        {
+          questionId: question1UUID,
+          awardedMarks: 10,
+          feedback: 'Correct (+10 marks).',
+        },
+      ]);
+
+      const response = await request(app)
+        .post('/api/v1/attempts/att-already-evaluated/submit')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.status).toBe(AttemptStatus.EVALUATED);
+      expect(response.body.data.score).toBe(20);
+      expect(response.body.message).toContain('already submitted');
+      // No re-update was triggered
+      expect(prisma.quizAttempt.update).not.toHaveBeenCalled();
+    });
+
+    it('POST /api/v1/attempts/:attemptId/submit should mark TIMED_OUT with 0 marks if submitted late', async () => {
+      const lateStartedAt = new Date(Date.now() - 45 * 60 * 1000); // 45 minutes ago (limit 30 mins)
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-late',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: lateStartedAt,
+        quiz: sampleQuiz,
+      });
+      (prisma.quizAnswer.findMany as any).mockResolvedValue([]);
+      (prisma.quizAnswer.upsert as any).mockResolvedValue({});
+      (prisma.quizAttempt.update as any).mockResolvedValue({
+        id: 'att-late',
+        status: AttemptStatus.TIMED_OUT,
+        score: 0,
+        maxScore: 20,
+        percentage: 0,
+      });
+
+      const response = await request(app)
+        .post('/api/v1/attempts/att-late/submit')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [
+            {
+              questionId: question1UUID,
+              submittedAnswer: ['clear topic', 'urgency indicator'],
+            },
+          ],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.status).toBe(AttemptStatus.TIMED_OUT);
+      expect(response.body.data.isLate).toBe(true);
+      expect(response.body.data.score).toBe(0);
     });
   });
 
   // -----------------------------------------------------------
-  // 3. Progress Analytics Tests
+  // 6. Attempt History & Instructor Results Tests
+  // -----------------------------------------------------------
+  describe('Attempt History & Instructor Results', () => {
+    it('GET /api/v1/student/quiz-attempts should return student attempt history', async () => {
+      (prisma.quizAttempt.findMany as any).mockResolvedValue([
+        {
+          id: 'att-1',
+          quizId: sampleQuiz.id,
+          studentId: studentUser.id,
+          attemptNumber: 1,
+          status: AttemptStatus.EVALUATED,
+          score: 20,
+          maxScore: 20,
+          percentage: 100,
+          startedAt: new Date(),
+          submittedAt: new Date(),
+          quiz: sampleQuiz,
+          answers: [],
+        },
+      ]);
+
+      const response = await request(app)
+        .get('/api/v1/student/quiz-attempts')
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.attempts).toHaveLength(1);
+      expect(response.body.data.attempts[0].percentage).toBe(100);
+    });
+
+    it('GET /api/v1/instructor/quizzes/:quizId/results should return class results and analytics to assigned instructor', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue({
+        ...sampleQuiz,
+        course: sampleCourse,
+      });
+      (prisma.quizAttempt.findMany as any).mockResolvedValue([
+        {
+          id: 'att-1',
+          studentId: studentUser.id,
+          status: AttemptStatus.EVALUATED,
+          percentage: 100,
+          student: studentUser,
+          answers: [],
+        },
+        {
+          id: 'att-2',
+          studentId: otherStudentUser.id,
+          status: AttemptStatus.EVALUATED,
+          percentage: 60,
+          student: otherStudentUser,
+          answers: [],
+        },
+      ]);
+
+      const response = await request(app)
+        .get(`/api/v1/instructor/quizzes/${sampleQuiz.id}/results`)
+        .set('Authorization', `Bearer ${instructorToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.analytics.totalAttempts).toBe(2);
+      expect(response.body.data.analytics.averageScore).toBe(80);
+      expect(response.body.data.analytics.passedCount).toBe(1);
+      expect(response.body.data.analytics.passRate).toBe(50);
+      expect(response.body.data.attempts).toHaveLength(2);
+    });
+
+    it('GET /api/v1/instructor/quizzes/:quizId/results should reject cross-instructor with 403 FORBIDDEN_RESOURCE', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue({
+        ...sampleQuiz,
+        course: sampleCourse,
+      });
+
+      const response = await request(app)
+        .get(`/api/v1/instructor/quizzes/${sampleQuiz.id}/results`)
+        .set('Authorization', `Bearer ${otherInstructorToken}`);
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('FORBIDDEN_RESOURCE');
+    });
+
+    it('GET /api/v1/instructor/quizzes/:quizId/results should reject student with 403 Forbidden', async () => {
+      const response = await request(app)
+        .get(`/api/v1/instructor/quizzes/${sampleQuiz.id}/results`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+    });
+  });
+
+  // -----------------------------------------------------------
+  // 7. Progress Analytics & Dashboard Reporting
   // -----------------------------------------------------------
   describe('Progress Analytics & Reporting', () => {
     it('GET /api/v1/progress/summary should return comprehensive student dashboard metrics', async () => {

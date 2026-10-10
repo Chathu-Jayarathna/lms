@@ -36,9 +36,13 @@ export const createQuestionSchema = z.object({
   ordering: z.coerce.number().int().min(1).optional(),
   options: z.array(z.string().trim().min(1)).optional().default([]),
   correctAnswers: z
-    .array(z.string().trim().min(1))
-    .min(1, 'At least one correct answer must be specified.'),
+    .union([
+      z.string().trim().min(1),
+      z.array(z.string().trim().min(1)).min(1, 'At least one correct answer must be specified.'),
+    ])
+    .transform((val) => (Array.isArray(val) ? val : [val])),
   explanation: z.string().trim().optional(),
+  allowPartial: z.boolean().optional().default(false),
 });
 
 export const updateQuestionSchema = z.object({
@@ -51,21 +55,74 @@ export const updateQuestionSchema = z.object({
   marks: z.coerce.number().int().min(1).max(100).optional(),
   ordering: z.coerce.number().int().min(1).optional(),
   options: z.array(z.string().trim().min(1)).optional(),
-  correctAnswers: z.array(z.string().trim().min(1)).optional(),
+  correctAnswers: z
+    .union([
+      z.string().trim().min(1),
+      z.array(z.string().trim().min(1)).min(1),
+    ])
+    .optional()
+    .transform((val) => (val === undefined ? undefined : Array.isArray(val) ? val : [val])),
   explanation: z.string().trim().optional(),
+  allowPartial: z.boolean().optional(),
+});
+
+export const reorderQuestionsSchema = z.object({
+  questions: z
+    .array(
+      z.object({
+        questionId: z.string().uuid('questionId must be a valid UUID'),
+        ordering: z.coerce.number().int().min(1, 'Ordering must be >= 1'),
+      })
+    )
+    .min(1, 'At least one question ordering must be provided.'),
+});
+
+export const saveAnswersSchema = z.object({
+  answers: z
+    .array(
+      z.object({
+        questionId: z.string().uuid('questionId must be a valid UUID'),
+        submittedAnswer: z.union([
+          z.string(),
+          z.array(z.string()),
+          z.boolean(),
+          z.number(),
+        ]),
+      })
+    )
+    .min(1, 'At least one answer must be provided.'),
 });
 
 export const submitQuizSchema = z.object({
   attemptId: z.string().uuid('attemptId must be a valid UUID').optional(),
-  answers: z.array(
-    z.object({
-      questionId: z.string().uuid('questionId must be a valid UUID'),
-      submittedAnswer: z.union([
-        z.string(),
-        z.array(z.string()),
-        z.boolean(),
-        z.number(),
-      ]),
-    })
-  ).min(1, 'At least one answer must be submitted.'),
+  answers: z
+    .array(
+      z.object({
+        questionId: z.string().uuid('questionId must be a valid UUID'),
+        submittedAnswer: z.union([
+          z.string(),
+          z.array(z.string()),
+          z.boolean(),
+          z.number(),
+        ]),
+      })
+    )
+    .min(1, 'At least one answer must be submitted.'),
 });
+
+export const submitAttemptSchema = z.object({
+  answers: z
+    .array(
+      z.object({
+        questionId: z.string().uuid('questionId must be a valid UUID'),
+        submittedAnswer: z.union([
+          z.string(),
+          z.array(z.string()),
+          z.boolean(),
+          z.number(),
+        ]),
+      })
+    )
+    .optional(),
+});
+

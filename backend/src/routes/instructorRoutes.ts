@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { courseController } from '../controllers/courseController.js';
+import { quizController } from '../controllers/quizController.js';
 import { authenticateUser } from '../middlewares/auth.js';
 import { requireRole } from '../middlewares/requireRole.js';
 import { validate } from '../middlewares/validate.js';
@@ -16,3 +17,12 @@ instructorRouter.get(
   validate({ query: instructorCoursesFilterSchema }),
   courseController.getInstructorCourses
 );
+
+// View student results for an authorized quiz
+instructorRouter.get(
+  '/quizzes/:quizId/results',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  quizController.getQuizResultsForInstructor
+);
+

@@ -8,19 +8,23 @@ import {
   updateQuizSchema,
   createQuestionSchema,
   updateQuestionSchema,
+  reorderQuestionsSchema,
   submitQuizSchema,
 } from '../validations/quizValidation.js';
 
 export const quizRouter = Router();
 
 // -------------------------------------------------------------
-// Student Assessment Player & Submission
+// Student Assessment Player & Attempts
 // -------------------------------------------------------------
 
-// Start or resume a quiz attempt (Answer ground truth is stripped)
+// Start or resume a quiz attempt (POST /api/quizzes/:quizId/attempts)
+quizRouter.post('/:quizId/attempts', authenticateUser, quizController.startQuizAttempt);
+
+// Backward-compatible alias (GET /api/quizzes/:id/take)
 quizRouter.get('/:id/take', authenticateUser, quizController.startQuizAttempt);
 
-// Submit quiz answers for auto-grading
+// Submit quiz answers for auto-grading (POST /api/quizzes/:id/submit)
 quizRouter.post(
   '/:id/submit',
   authenticateUser,
@@ -28,23 +32,42 @@ quizRouter.post(
   quizController.submitQuizAttempt
 );
 
-// View past attempts & results for a quiz
+// View past attempts & results for a quiz (GET /api/quizzes/:id/attempts)
 quizRouter.get('/:id/attempts', authenticateUser, quizController.getMyQuizAttempts);
 
 // -------------------------------------------------------------
 // Instructor / Admin Quiz Authoring & Inspection
 // -------------------------------------------------------------
 
-// Get full quiz definition with answerConfig for instructor
-quizRouter.get(
-  '/:id',
+// Get quiz details (Safe questions for Student; full answerConfig for Instructor/Admin)
+quizRouter.get('/:id', authenticateUser, quizController.getQuizById);
+
+// Publish quiz for student enrollment
+quizRouter.post(
+  '/:id/publish',
   authenticateUser,
   requireRole(Role.INSTRUCTOR, Role.ADMIN),
-  quizController.getQuizForInstructor
+  quizController.publishQuiz
+);
+
+// Archive quiz
+quizRouter.post(
+  '/:id/archive',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  quizController.archiveQuiz
 );
 
 // Update quiz metadata
 quizRouter.put(
+  '/:id',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(updateQuizSchema),
+  quizController.updateQuiz
+);
+
+quizRouter.patch(
   '/:id',
   authenticateUser,
   requireRole(Role.INSTRUCTOR, Role.ADMIN),
@@ -60,6 +83,14 @@ quizRouter.delete(
   quizController.deleteQuiz
 );
 
+// Instructor view results for a quiz
+quizRouter.get(
+  '/:quizId/results',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  quizController.getQuizResultsForInstructor
+);
+
 // -------------------------------------------------------------
 // Question Management
 // -------------------------------------------------------------
@@ -73,8 +104,25 @@ quizRouter.post(
   quizController.addQuestion
 );
 
+// Reorder questions within a quiz
+quizRouter.post(
+  '/:quizId/questions/reorder',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(reorderQuestionsSchema),
+  quizController.reorderQuestions
+);
+
 // Update individual question
 quizRouter.put(
+  '/questions/:id',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(updateQuestionSchema),
+  quizController.updateQuestion
+);
+
+quizRouter.patch(
   '/questions/:id',
   authenticateUser,
   requireRole(Role.INSTRUCTOR, Role.ADMIN),
