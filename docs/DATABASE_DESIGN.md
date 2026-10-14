@@ -325,3 +325,42 @@ Immutable security and governance audit trail.
 3. **Safe Seed Configuration**:
    * The database seed script provides clearly marked development-only dummy data (`@test.tgl.edu` or fictional domains).
    * Seed passwords are cryptographically pre-hashed with `bcryptjs`.
+   * Seeding is strictly forbidden in production environments via runtime checks.
+
+---
+
+## 6. Backup, Recovery & Disaster Recovery Procedures
+
+### 6.1 Logical Backups (`pg_dump`)
+* **Frequency:** Automated daily full backups during low-traffic windows (02:00 UTC).
+* **Format:** Compressed custom binary archive (`-F c`) with blob support and metadata.
+* **Execution Script:** `database/backup.sh`
+  ```bash
+  # Execute backup to local or mounted storage
+  ./database/backup.sh /var/backups/tgl_lms
+  ```
+* **Integrity Verification:** Every backup archive generates a companion `.sha256` checksum file to guarantee data integrity prior to archival or transfer to offsite object storage (AWS S3 / Cloud Storage).
+
+### 6.2 Restoration Procedure (`pg_restore`)
+* **Tool:** `pg_restore` with `--clean --if-exists` to drop existing objects before reconstruction.
+* **Execution Script:** `database/restore.sh`
+  ```bash
+  # Execute verified restore
+  ./database/restore.sh /var/backups/tgl_lms/tgl_lms_backup_20261014_020000.dump
+  ```
+
+### 6.3 Point-In-Time Recovery (PITR)
+For enterprise high-availability installations:
+1. Enable PostgreSQL Write-Ahead Logging (WAL) archiving:
+   ```ini
+   wal_level = replica
+   archive_mode = on
+   archive_command = 'test ! -f /mnt/wal_archive/%f && cp %p /mnt/wal_archive/%f'
+   ```
+2. Continuous WAL streaming to encrypted cloud bucket allows restoration to any arbitrary second within the retention window (typically 14-30 days).
+
+### 6.4 Retention Policy
+* **Daily Backups:** Retained for 14 days.
+* **Weekly Backups:** Retained for 8 weeks.
+* **Monthly Archives:** Retained for 12 months for compliance and accreditation audits.
+

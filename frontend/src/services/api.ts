@@ -66,8 +66,9 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   }
 
   const token = tokenStorage.get();
+  const isFormData = restOptions.body instanceof FormData;
   const requestHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(headers as Record<string, string>),
   };
 
@@ -127,6 +128,14 @@ export const api = {
     return request<T>(endpoint, {
       method: 'POST',
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...options,
+    });
+  },
+
+  postFormData<T>(endpoint: string, formData: FormData, options?: RequestOptions): Promise<T> {
+    return request<T>(endpoint, {
+      method: 'POST',
+      body: formData,
       ...options,
     });
   },

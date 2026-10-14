@@ -1,3 +1,4 @@
+export * from './StudentDashboardPage';
 export * from './CourseCataloguePage';
 export * from './CourseDetailPage';
 export * from './MyCoursesPage';

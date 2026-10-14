@@ -5,6 +5,8 @@ import {
   BookOpenCheck,
   Users,
   Award,
+  Bell,
+  User,
 } from 'lucide-react';
 
 export const InstructorLayout: React.FC = () => {
@@ -28,6 +30,16 @@ export const InstructorLayout: React.FC = () => {
       label: 'Assessments & Quizzes',
       path: '/instructor/assessments',
       icon: <Award className="w-4 h-4" />,
+    },
+    {
+      label: 'Notifications',
+      path: '/instructor/notifications',
+      icon: <Bell className="w-4 h-4" />,
+    },
+    {
+      label: 'Profile & Security',
+      path: '/instructor/profile',
+      icon: <User className="w-4 h-4" />,
     },
   ];
 

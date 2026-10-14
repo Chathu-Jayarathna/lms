@@ -1,0 +1,29 @@
+version: '3.8'
+
+# -------------------------------------------------------------
+# Docker Compose for Local Development (DB Service Only)
+# Usage: docker compose -f docker-compose.dev.yml up -d
+# -------------------------------------------------------------
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tgl-lms-dev-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lms_user
+      POSTGRES_PASSWORD: lms_password
+      POSTGRES_DB: tgl_lms
+    ports:
+      - "5432:5432"
+    volumes:
+      - dev_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lms_user -d tgl_lms"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  dev_postgres_data:
+    name: tgl_lms_dev_postgres_data
