@@ -257,6 +257,17 @@ describe('Progress Tracking & Dashboard Data Services Suite', () => {
       expect(recentActivity.completedLessons).toHaveLength(1);
       expect(recentActivity.quizAttempts).toHaveLength(1);
       expect(recentActivity.quizAttempts[0].isPassed).toBe(true);
+
+      const summary = response.body.data.summary;
+      expect(summary.enrolledCoursesCount).toBe(1);
+      expect(summary.overallCompletionRate).toBe(50);
+      expect(summary.averageQuizScorePercentage).toBe(80);
+
+      const courses = response.body.data.courses;
+      expect(courses).toHaveLength(1);
+      expect(courses[0].courseId).toBe(sampleCourse.id);
+      expect(courses[0].completionPercentage).toBe(50);
+      expect(courses[0].isCompleted).toBe(false);
     });
 
     it('GET /api/v1/student/dashboard should return clean empty states when student has no enrollments', async () => {
@@ -273,6 +284,9 @@ describe('Progress Tracking & Dashboard Data Services Suite', () => {
       expect(response.body.success).toBe(true);
       expect(response.body.data.overview.enrolledCoursesCount).toBe(0);
       expect(response.body.data.overview.totalLessonsCompleted).toBe(0);
+      expect(response.body.data.summary.enrolledCoursesCount).toBe(0);
+      expect(response.body.data.courses).toHaveLength(0);
+      expect(response.body.data.enrolledCourses).toHaveLength(0);
       expect(response.body.data.overview.averageQuizScore).toBe(0);
       expect(response.body.data.overview.overallCompletionRate).toBe(0);
       expect(response.body.data.enrolledCourses).toHaveLength(0);

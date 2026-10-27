@@ -43,4 +43,16 @@ export class ApiError extends Error {
   static internal(message = 'Internal server error', code = 'INTERNAL_ERROR'): ApiError {
     return new ApiError(500, code, message);
   }
+
+  static badGateway(message = 'Bad gateway', code = 'BAD_GATEWAY'): ApiError {
+    return new ApiError(502, code, message);
+  }
+
+  static serviceUnavailable(message = 'Service unavailable', code = 'SERVICE_UNAVAILABLE'): ApiError {
+    return new ApiError(503, code, message);
+  }
+
+  static gatewayTimeout(message = 'Gateway timeout', code = 'GATEWAY_TIMEOUT'): ApiError {
+    return new ApiError(504, code, message);
+  }
 }

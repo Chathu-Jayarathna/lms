@@ -1,8 +1,14 @@
 import { Router } from 'express';
 import { quizController } from '../controllers/quizController.js';
 import { authenticateUser } from '../middlewares/auth.js';
+import { requireRole } from '../middlewares/requireRole.js';
 import { validate } from '../middlewares/validate.js';
-import { saveAnswersSchema, submitAttemptSchema } from '../validations/quizValidation.js';
+import { Role } from '@prisma/client';
+import {
+  saveAnswersSchema,
+  submitAttemptSchema,
+  gradeAttemptSchema,
+} from '../validations/quizValidation.js';
 
 export const attemptRouter = Router();
 
@@ -27,4 +33,13 @@ attemptRouter.get(
   '/:attemptId',
   authenticateUser,
   quizController.getAttemptById
+);
+
+// Instructor / Admin manual grading and feedback review
+attemptRouter.patch(
+  '/:attemptId/grade',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(gradeAttemptSchema),
+  quizController.gradeAttemptManual
 );

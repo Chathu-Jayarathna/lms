@@ -1044,4 +1044,284 @@ describe('Quiz Authoring, Auto-Grading & Progress Analytics API Suite', () => {
       expect(response.body.data.quizzes[0].averageScore).toBe(90);
     });
   });
+
+  // -----------------------------------------------------------
+  // 8. Assessment Privacy, Resume Draft State & Instructor Manual Grading
+  // -----------------------------------------------------------
+  describe('Assessment Privacy, Resume Draft State & Instructor Manual Grading', () => {
+    it('POST /api/v1/quizzes/:quizId/attempts should resume active in-progress attempt and restore draft answers', async () => {
+      (prisma.quiz.findUnique as any).mockResolvedValue(sampleQuiz);
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'en-1',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      // Active in-progress attempt started 5 minutes ago
+      const activeStartedAt = new Date(Date.now() - 5 * 60 * 1000);
+      (prisma.quizAttempt.findMany as any).mockResolvedValue([
+        {
+          id: 'att-resume-1',
+          quizId: sampleQuiz.id,
+          studentId: studentUser.id,
+          attemptNumber: 1,
+          status: AttemptStatus.IN_PROGRESS,
+          startedAt: activeStartedAt,
+        },
+      ]);
+      (prisma.quizAnswer.findMany as any).mockResolvedValue([
+        {
+          attemptId: 'att-resume-1',
+          questionId: question1UUID,
+          submittedAnswer: JSON.stringify(['Clear topic']),
+        },
+      ]);
+
+      const response = await request(app)
+        .post(`/api/v1/quizzes/${sampleQuiz.id}/attempts`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.attempt.id).toBe('att-resume-1');
+      expect(response.body.data.attempt.answers[question1UUID]).toEqual(['Clear topic']);
+      expect(response.body.data.attempt.remainingTimeSeconds).toBeLessThanOrEqual(25 * 60);
+      expect(response.body.data.attempt.remainingTimeSeconds).toBeGreaterThan(24 * 60);
+    });
+
+    it('POST /api/v1/attempts/:attemptId/submit should evaluate option indices accurately to option text', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-indices',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.IN_PROGRESS,
+        startedAt: new Date(),
+        quiz: sampleQuiz,
+      });
+      (prisma.quizAnswer.findMany as any).mockResolvedValue([]);
+      (prisma.quizAnswer.upsert as any).mockResolvedValue({});
+      (prisma.quizAttempt.update as any).mockResolvedValue({
+        id: 'att-indices',
+        status: AttemptStatus.EVALUATED,
+        score: 20,
+        maxScore: 20,
+        percentage: 100,
+      });
+
+      // Question 1 options: ['Clear topic', 'Vague greeting', 'Urgency indicator', 'Sender age']
+      // Correct: ['clear topic', 'urgency indicator'] => indices 0 and 2
+      // Question 2 options: ['True', 'False'] => index 0
+      const response = await request(app)
+        .post('/api/v1/attempts/att-indices/submit')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          answers: [
+            {
+              questionId: question1UUID,
+              submittedAnswer: [0, 2],
+            },
+            {
+              questionId: question2UUID,
+              submittedAnswer: 0,
+            },
+          ],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.score).toBe(20);
+      expect(response.body.data.percentage).toBe(100);
+      expect(response.body.data.isPassed).toBe(true);
+    });
+
+    it('GET /api/v1/attempts/:attemptId should provide question breakdown with explanations when evaluated', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-evaluated-1',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.EVALUATED,
+        score: 20,
+        maxScore: 20,
+        percentage: 100,
+        quiz: sampleQuiz,
+        answers: [
+          {
+            id: 'ans-1',
+            attemptId: 'att-evaluated-1',
+            questionId: question1UUID,
+            submittedAnswer: JSON.stringify(['Clear topic', 'Urgency indicator']),
+            awardedMarks: 10,
+            feedback: 'Correct (+10 marks).',
+            question: sampleQuiz.questions[0],
+          },
+          {
+            id: 'ans-2',
+            attemptId: 'att-evaluated-1',
+            questionId: question2UUID,
+            submittedAnswer: JSON.stringify('true'),
+            awardedMarks: 10,
+            feedback: 'Correct (+10 marks).',
+            question: sampleQuiz.questions[1],
+          },
+        ],
+        student: studentUser,
+      });
+
+      const response = await request(app)
+        .get('/api/v1/attempts/att-evaluated-1')
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.attempt.results).toHaveLength(2);
+      expect(response.body.data.attempt.results[0].isCorrect).toBe(true);
+      expect(response.body.data.attempt.results[0].marksAwarded).toBe(10);
+      expect(response.body.data.attempt.results[0].explanation).toBeDefined();
+    });
+
+    it('GET /api/v1/attempts/:attemptId should strictly withhold answer keys and explanations while IN_PROGRESS', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-inprog-1',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.IN_PROGRESS,
+        score: 0,
+        maxScore: 20,
+        percentage: 0,
+        quiz: sampleQuiz,
+        answers: [
+          {
+            id: 'ans-draft-1',
+            attemptId: 'att-inprog-1',
+            questionId: question1UUID,
+            submittedAnswer: JSON.stringify(['Clear topic']),
+            awardedMarks: 0,
+            feedback: null,
+            question: sampleQuiz.questions[0],
+          },
+        ],
+        student: studentUser,
+      });
+
+      const response = await request(app)
+        .get('/api/v1/attempts/att-inprog-1')
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      // Results should be undefined during active in-progress attempt
+      expect(response.body.data.attempt.results).toBeUndefined();
+      // Quiz questions should not expose explanations or correctAnswers to student
+      expect(response.body.data.attempt.quiz.questions[0].explanation).toBeUndefined();
+      expect(response.body.data.attempt.quiz.questions[0].correctAnswers).toBeUndefined();
+    });
+
+    it('PATCH /api/v1/attempts/:attemptId/grade should allow course instructor to manually grade attempt', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-manual-1',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.SUBMITTED,
+        score: 10,
+        maxScore: 20,
+        percentage: 50,
+        quiz: sampleQuiz,
+        answers: [
+          {
+            id: 'ans-1',
+            attemptId: 'att-manual-1',
+            questionId: question1UUID,
+            submittedAnswer: JSON.stringify(['Clear topic']),
+            awardedMarks: 0,
+          },
+        ],
+      });
+      (prisma.quizAnswer.upsert as any).mockResolvedValue({});
+      (prisma.quizAnswer.findMany as any).mockResolvedValue([
+        {
+          id: 'ans-1',
+          attemptId: 'att-manual-1',
+          questionId: question1UUID,
+          awardedMarks: 10,
+          feedback: 'Instructor review: Full credit awarded.',
+        },
+      ]);
+      (prisma.quizAttempt.update as any).mockResolvedValue({
+        id: 'att-manual-1',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.EVALUATED,
+        score: 10,
+        maxScore: 20,
+        percentage: 50,
+      });
+
+      const response = await request(app)
+        .patch('/api/v1/attempts/att-manual-1/grade')
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          grades: [
+            {
+              questionId: question1UUID,
+              awardedMarks: 10,
+              feedback: 'Instructor review: Full credit awarded.',
+            },
+          ],
+          overallFeedback: 'Good effort, well demonstrated.',
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.attempt.status).toBe(AttemptStatus.EVALUATED);
+    });
+
+    it('PATCH /api/v1/attempts/:attemptId/grade should reject non-instructor student with 403 Forbidden', async () => {
+      const response = await request(app)
+        .patch('/api/v1/attempts/att-manual-1/grade')
+        .set('Authorization', `Bearer ${studentToken}`)
+        .send({
+          grades: [
+            {
+              questionId: question1UUID,
+              awardedMarks: 10,
+            },
+          ],
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+    });
+
+    it('PATCH /api/v1/attempts/:attemptId/grade should reject marks exceeding question max marks with 400', async () => {
+      (prisma.quizAttempt.findUnique as any).mockResolvedValue({
+        id: 'att-manual-1',
+        quizId: sampleQuiz.id,
+        studentId: studentUser.id,
+        attemptNumber: 1,
+        status: AttemptStatus.SUBMITTED,
+        quiz: sampleQuiz, // question1 marks is 10
+        answers: [],
+      });
+
+      const response = await request(app)
+        .patch('/api/v1/attempts/att-manual-1/grade')
+        .set('Authorization', `Bearer ${instructorToken}`)
+        .send({
+          grades: [
+            {
+              questionId: question1UUID,
+              awardedMarks: 999, // Exceeds question.marks (10)
+            },
+          ],
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('AWARDED_MARKS_EXCEEDS_MAX');
+    });
+  });
 });
