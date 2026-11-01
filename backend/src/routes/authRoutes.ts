@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authController } from '../controllers/authController.js';
 import { validate } from '../middlewares/validate.js';
 import { authenticateUser } from '../middlewares/auth.js';
-import { authRateLimiter } from '../middlewares/rateLimiter.js';
+import { authRateLimiter, passwordChangeRateLimiter } from '../middlewares/rateLimiter.js';
 import {
   registerSchema,
   loginSchema,
@@ -36,4 +36,4 @@ authRouter.post(
 // Protected Session & Account Settings
 authRouter.get('/me', authenticateUser, authController.getCurrentUser);
 authRouter.patch('/profile', authenticateUser, validate(updateProfileSchema), authController.updateProfile);
-authRouter.put('/password', authenticateUser, validate(changePasswordSchema), authController.changePassword);
+authRouter.put('/password', authenticateUser, passwordChangeRateLimiter, validate(changePasswordSchema), authController.changePassword);

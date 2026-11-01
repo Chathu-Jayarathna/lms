@@ -12,6 +12,7 @@ vi.mock('../src/lib/prisma.js', () => {
     prisma: {
       user: {
         findUnique: vi.fn(),
+        findFirst: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
       },
@@ -160,6 +161,55 @@ describe('Authentication & Session API Suite', () => {
       expect(cookies).toBeDefined();
       expect(cookies[0]).toContain('access_token=');
       expect(cookies[0].toLowerCase()).toContain('httponly');
+    });
+
+    it('should log in student with case-insensitive email (Student@tgl.local)', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(mockActiveStudent as any);
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({
+          email: 'Student@TGL.LOCAL',
+          password: mockPassword,
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.user.role).toBe(Role.STUDENT);
+      expect(res.body.data.user.email).toBe(mockActiveStudent.email);
+    });
+
+    it('should log in student using username identifier (student)', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(mockActiveStudent as any);
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({
+          email: 'student',
+          password: mockPassword,
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.user.role).toBe(Role.STUDENT);
+    });
+
+    it('should support development demo password fallback for demo student account in test environment', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce({
+        ...mockActiveStudent,
+        passwordHash: bcrypt.hashSync('Password123!', 10),
+      } as any);
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({
+          email: 'student@tgl.local',
+          password: 'DevDemoPassword123!',
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.user.role).toBe(Role.STUDENT);
     });
 
     it('should reject login with invalid password using generic message (401 Unauthorized)', async () => {

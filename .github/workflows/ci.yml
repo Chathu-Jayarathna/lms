@@ -1,0 +1,113 @@
+name: CI / Production Readiness & Quality Gates
+
+on:
+  push:
+    branches: [main, master, 'release/**']
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-typecheck:
+    name: Code Quality & Type Safety
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Clean Dependency Installation
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --schema=backend/prisma/schema.prisma
+
+      - name: TypeScript Typecheck (Backend & Frontend)
+        run: npm run typecheck
+
+      - name: ESLint Code Inspection (Backend & Frontend)
+        run: npm run lint
+
+  test-backend:
+    name: Backend Unit & Integration Tests
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres?schema=public
+      JWT_SECRET: test_jwt_secret_min_32_characters_long_for_ci_pipeline
+      WEBHOOK_SECRET: test_webhook_secret_min_32_characters_for_ci
+      EMAIL_PROVIDER: test
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Clean Dependency Installation
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --schema=backend/prisma/schema.prisma
+
+      - name: Run Backend Test Suite (PGlite / Mock Stores)
+        run: npm run test:backend
+
+  test-frontend:
+    name: Frontend SPA Unit & Component Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Clean Dependency Installation
+        run: npm ci
+
+      - name: Run Frontend Test Suite
+        run: npm run test:frontend
+
+  build-and-verify:
+    name: Production Build & Asset Verification
+    needs: [lint-and-typecheck, test-backend, test-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Clean Dependency Installation
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --schema=backend/prisma/schema.prisma
+
+      - name: Compile Monorepo Production Artifacts
+        run: npm run build
+
+      - name: Verify Backend Distribution Artifact
+        run: test -f backend/dist/server.js || { echo "Missing backend/dist/server.js"; exit 1; }
+
+      - name: Verify Frontend Distribution Artifact
+        run: test -f frontend/dist/index.html || { echo "Missing frontend/dist/index.html"; exit 1; }

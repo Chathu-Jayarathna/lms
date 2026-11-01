@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
 // Strict rate limiter for sensitive authentication & recovery endpoints
 export const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: env.NODE_ENV === 'test' ? 1000 : 10, // 10 attempts per window per IP
+  max: env.NODE_ENV === 'production' ? 10 : 1000, // 10 attempts in prod, generous in dev/test
   standardHeaders: true,
   legacyHeaders: false,
   handler: (_req, res) => {
@@ -54,4 +54,43 @@ export const aiRateLimiter = rateLimit({
   },
   skip: () => env.NODE_ENV === 'test',
 });
+
+// Upload rate limiter to prevent denial-of-service through rapid binary submissions
+export const uploadRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: env.NODE_ENV === 'test' ? 10000 : 30, // 30 uploads per 15 minutes per user/IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => (req as any).user?.id || req.ip || 'anonymous',
+  handler: (_req, res) => {
+    ApiResponse.error(
+      res,
+      'RATE_LIMIT_EXCEEDED',
+      'File upload rate limit exceeded. Please wait before uploading additional materials.',
+      429
+    );
+  },
+  skip: () => env.NODE_ENV === 'test',
+});
+
+// Password change rate limiter to prevent brute-force attacks and rapid password cycling
+export const passwordChangeRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: env.NODE_ENV === 'test' ? 10000 : 10, // 10 password changes per hour per user
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => (req as any).user?.id || req.ip || 'anonymous',
+  handler: (_req, res) => {
+    ApiResponse.error(
+      res,
+      'RATE_LIMIT_EXCEEDED',
+      'Password update rate limit exceeded. Please try again later.',
+      429
+    );
+  },
+  skip: () => env.NODE_ENV === 'test',
+});
+
 

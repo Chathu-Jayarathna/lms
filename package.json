@@ -16,7 +16,17 @@
     "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces",
     "test:backend": "npm run test --workspace=backend",
-    "test:frontend": "npm run test --workspace=frontend"
+    "test:frontend": "npm run test --workspace=frontend",
+    "db:seed": "npm run db:seed --workspace=backend",
+    "db:migrate:deploy": "npm run db:migrate:deploy --workspace=backend",
+    "admin:provision": "npm run admin:provision --workspace=backend",
+    "db:backup": "npm run db:backup --workspace=backend",
+    "db:restore": "npm run db:restore --workspace=backend",
+    "test:load": "npm run test:load --workspace=backend",
+    "test:ai:smoke": "npm run test:ai:smoke --workspace=backend",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
   },
   "keywords": [
     "lms",
