@@ -18,10 +18,14 @@ out/
 
 # Environment files and secrets
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
 *.pem
 *.key
 *.cert
@@ -49,6 +53,9 @@ Thumbs.db
 dev-db/
 backend/dev-db/
 
-# Uploads and user-uploaded file assets
+# Uploads, backups, and runtime PID/logs
 uploads/
 backend/uploads/
+backups/
+backend/backups/
+.runtime/
