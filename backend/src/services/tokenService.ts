@@ -2,6 +2,7 @@ import jwt, { SignOptions } from 'jsonwebtoken';
 import crypto from 'crypto';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/apiError.js';
+import { prisma } from '../lib/prisma.js';
 import { Role } from '@prisma/client';
 
 export interface AuthTokenPayload {
@@ -9,6 +10,7 @@ export interface AuthTokenPayload {
   email: string;
   role: Role;
   jti: string;
+  exp?: number;
 }
 
 export interface PasswordResetTokenPayload {
@@ -19,9 +21,32 @@ export interface PasswordResetTokenPayload {
   jti: string;
 }
 
-// In-memory blacklist for revoked JWT IDs (jti)
-// Tokens expire naturally in 24h, so set entries can be pruned periodically
+// Fast in-process cache paired with PostgreSQL RevokedToken persistence
 const revokedTokens = new Set<string>();
+
+async function persistRevocation(jti: string, userId?: string, expSeconds?: number): Promise<void> {
+  try {
+    const repo = (prisma as any)?.revokedToken;
+    if (!repo || typeof repo.upsert !== 'function') return;
+
+    const expiresAt = expSeconds
+      ? new Date(expSeconds * 1000)
+      : new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    await repo.upsert({
+      where: { jti },
+      create: { jti, userId: userId || null, expiresAt },
+      update: { expiresAt },
+    });
+
+    // Opportunistically prune already-expired revocation entries
+    if (typeof repo.deleteMany === 'function') {
+      void repo.deleteMany({ where: { expiresAt: { lt: new Date() } } }).catch(() => {});
+    }
+  } catch {
+    // Non-blocking fallback to in-memory cache when running isolated mocks
+  }
+}
 
 export const tokenService = {
   signAuthToken(user: { id: string; email: string; role: Role }): string {
@@ -66,6 +91,19 @@ export const tokenService = {
       const decoded = jwt.decode(token) as AuthTokenPayload | null;
       if (decoded?.jti) {
         revokedTokens.add(decoded.jti);
+        void persistRevocation(decoded.jti, decoded.userId, decoded.exp);
+      }
+    } catch {
+      // Ignore invalid token decoding during logout
+    }
+  },
+
+  async revokeTokenAsync(token: string): Promise<void> {
+    try {
+      const decoded = jwt.decode(token) as AuthTokenPayload | null;
+      if (decoded?.jti) {
+        revokedTokens.add(decoded.jti);
+        await persistRevocation(decoded.jti, decoded.userId, decoded.exp);
       }
     } catch {
       // Ignore invalid token decoding during logout
@@ -74,6 +112,26 @@ export const tokenService = {
 
   isTokenRevoked(jti: string): boolean {
     return revokedTokens.has(jti);
+  },
+
+  async isTokenRevokedAsync(jti: string): Promise<boolean> {
+    if (!jti) return false;
+    if (revokedTokens.has(jti)) return true;
+
+    try {
+      const repo = (prisma as any)?.revokedToken;
+      if (!repo || typeof repo.findUnique !== 'function') return false;
+
+      const record = await repo.findUnique({ where: { jti }, select: { jti: true } });
+      if (record) {
+        revokedTokens.add(jti);
+        return true;
+      }
+    } catch {
+      // Fallback safely on mock/offline checks
+    }
+
+    return false;
   },
 
   // Generates single-use cryptographic password reset token (15 mins lifetime)
