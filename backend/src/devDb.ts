@@ -42,25 +42,55 @@ export async function ensureDatabaseServerRunning(): Promise<void> {
   const db = new PGlite(dbDir);
   await db.waitReady;
 
-  // Check if schema tables exist
-  const tableCheck = await db.query(
-    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'User' LIMIT 1;"
-  );
+  const migrationsRoot = path.resolve(backendDir, 'prisma/migrations');
+  if (fs.existsSync(migrationsRoot)) {
+    // Track applied migrations inside embedded dev-db so existing data is never overwritten
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS "_tgl_devdb_migrations" (
+        "name" TEXT PRIMARY KEY,
+        "appliedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
 
-  if (tableCheck.rows.length === 0) {
-    console.log('[TGL LMS] Initializing fresh database schema from migration SQL...');
-    const migrationPath = path.resolve(
-      backendDir,
-      'prisma/migrations/20261009183000_init/migration.sql'
+    // If User table already exists from prior boot without tracking table, mark init migration as applied
+    const tableCheck = await db.query(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'User' LIMIT 1;"
     );
+    if (tableCheck.rows.length > 0) {
+      await db.query(
+        'INSERT INTO "_tgl_devdb_migrations" ("name") VALUES ($1) ON CONFLICT ("name") DO NOTHING;',
+        ['20261009183000_init']
+      );
+    }
 
-    if (fs.existsSync(migrationPath)) {
-      let migrationSql = fs.readFileSync(migrationPath, 'utf8');
+    const migrationDirs = fs
+      .readdirSync(migrationsRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+
+    for (const dirName of migrationDirs) {
+      const applied = await db.query(
+        'SELECT "name" FROM "_tgl_devdb_migrations" WHERE "name" = $1 LIMIT 1;',
+        [dirName]
+      );
+      if (applied.rows.length > 0) continue;
+
+      const sqlPath = path.join(migrationsRoot, dirName, 'migration.sql');
+      if (!fs.existsSync(sqlPath)) continue;
+
+      let migrationSql = fs.readFileSync(sqlPath, 'utf8');
       if (migrationSql.charCodeAt(0) === 0xfeff) {
         migrationSql = migrationSql.slice(1);
       }
+
+      console.log(`[TGL LMS] Applying database migration: ${dirName}...`);
       await db.exec(migrationSql);
-      console.log('[TGL LMS] Database schema initialized with all 15 normalized tables.');
+      await db.query(
+        'INSERT INTO "_tgl_devdb_migrations" ("name") VALUES ($1) ON CONFLICT ("name") DO NOTHING;',
+        [dirName]
+      );
+      console.log(`[TGL LMS] Migration applied: ${dirName}.`);
     }
   }
 

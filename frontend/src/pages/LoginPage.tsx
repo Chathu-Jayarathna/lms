@@ -5,11 +5,11 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Card, CardContent, CardFooter } from '../components/ui/Card';
 import { Alert } from '../components/ui/Alert';
-import { LogIn, Mail, Lock, ShieldCheck } from 'lucide-react';
+import { LogIn, Mail, Lock, ShieldCheck, GraduationCap, BookOpen, ArrowRight } from 'lucide-react';
 import { ApiClientError } from '../types/api';
 
 export const LoginPage: React.FC = () => {
-  const { login } = useAuth();
+  const { login, user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -17,27 +17,74 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [selectedPortal, setSelectedPortal] = useState<'STUDENT' | 'INSTRUCTOR' | 'ADMIN'>('STUDENT');
 
   const fromLocation = (location.state as any)?.from?.pathname;
+
+  const handleSelectPortal = (portal: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN') => {
+    setSelectedPortal(portal);
+    setError(null);
+    if (portal === 'STUDENT' && isAuthenticated && user?.role === 'STUDENT') {
+      navigate('/student/dashboard');
+    } else if (portal === 'INSTRUCTOR' && isAuthenticated && (user?.role === 'INSTRUCTOR' || user?.role === 'ADMIN')) {
+      navigate('/instructor/dashboard');
+    } else if (portal === 'ADMIN' && isAuthenticated && user?.role === 'ADMIN') {
+      navigate('/admin/dashboard');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!email.trim() || !password) {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
       setError('Please provide both your email address and password.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const user = await login(email.trim(), password);
-      // Determine redirection path
-      if (fromLocation) {
-        navigate(fromLocation, { replace: true });
-      } else if (user.role === 'ADMIN') {
+      const loggedInUser = await login(cleanEmail, password);
+      // Determine redirection path safely without hitting 404 routes
+      const rawFrom = fromLocation;
+      const isSafeRedirect =
+        rawFrom &&
+        typeof rawFrom === 'string' &&
+        !['/login', '/register', '/unauthorized', '/404'].includes(rawFrom);
+
+      const isRoleCompatibleRedirect = (path: string, role: string): boolean => {
+        if (role === 'ADMIN') {
+          // On fresh login as Admin, avoid dropping the admin into leftover Instructor/Student subpaths
+          return path.startsWith('/admin');
+        }
+        if (role === 'INSTRUCTOR') {
+          return path.startsWith('/instructor');
+        }
+        return (
+          path.startsWith('/student') ||
+          ['/student-portal', '/portal', '/portal/student', '/student-dashboard'].includes(path)
+        );
+      };
+
+      if (isSafeRedirect && isRoleCompatibleRedirect(rawFrom, loggedInUser.role)) {
+        if (
+          [
+            '/student-portal',
+            '/student/portal',
+            '/portal',
+            '/portal/student',
+            '/student-dashboard',
+            '/student',
+          ].includes(rawFrom)
+        ) {
+          navigate('/student/dashboard', { replace: true });
+        } else {
+          navigate(rawFrom, { replace: true });
+        }
+      } else if (loggedInUser.role === 'ADMIN') {
         navigate('/admin/dashboard', { replace: true });
-      } else if (user.role === 'INSTRUCTOR') {
+      } else if (loggedInUser.role === 'INSTRUCTOR') {
         navigate('/instructor/dashboard', { replace: true });
       } else {
         navigate('/student/dashboard', { replace: true });
@@ -53,12 +100,6 @@ export const LoginPage: React.FC = () => {
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const handleFillDemo = (demoEmail: string) => {
-    setEmail(demoEmail);
-    setPassword('Password123!');
-    setError(null);
   };
 
   return (
@@ -80,6 +121,75 @@ export const LoginPage: React.FC = () => {
         {/* Login Card */}
         <Card>
           <CardContent>
+            {/* Dedicated Portal Selector Tabs */}
+            <div className="flex rounded-xl bg-slate-100 p-1 mb-5" role="tablist" aria-label="Portal Selection">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedPortal === 'STUDENT'}
+                onClick={() => handleSelectPortal('STUDENT')}
+                data-testid="student-portal-tab"
+                className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 ${
+                  selectedPortal === 'STUDENT'
+                    ? 'bg-white text-sky-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span>Student Portal</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedPortal === 'INSTRUCTOR'}
+                onClick={() => handleSelectPortal('INSTRUCTOR')}
+                data-testid="instructor-portal-tab"
+                className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 ${
+                  selectedPortal === 'INSTRUCTOR'
+                    ? 'bg-white text-sky-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Instructor</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedPortal === 'ADMIN'}
+                onClick={() => handleSelectPortal('ADMIN')}
+                data-testid="admin-portal-tab"
+                className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 ${
+                  selectedPortal === 'ADMIN'
+                    ? 'bg-white text-sky-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Admin</span>
+              </button>
+            </div>
+
+            {/* If user is already authenticated as a student, offer quick entry to Student Portal */}
+            {isAuthenticated && user && user.role === 'STUDENT' && (
+              <div className="mb-5 p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-center justify-between">
+                <div>
+                  <p className="font-bold">Active Student Session</p>
+                  <p className="text-[11px] text-sky-700">Signed in as {user.name}</p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  icon={<ArrowRight className="w-3.5 h-3.5" />}
+                  onClick={() => navigate('/student/dashboard')}
+                  data-testid="enter-student-portal-btn"
+                >
+                  Enter Student Portal
+                </Button>
+              </div>
+            )}
+
             {error && (
               <Alert
                 variant="danger"
@@ -92,28 +202,38 @@ export const LoginPage: React.FC = () => {
 
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               <Input
-                label="Email Address"
-                type="email"
-                autoComplete="email"
+                label="Email Address or Username"
+                type="text"
+                autoComplete="username"
                 required
-                placeholder="learner@tgl.local"
+                placeholder="you@institution.edu"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 icon={<Mail className="w-4 h-4" />}
                 disabled={isSubmitting}
               />
 
-              <Input
-                label="Password"
-                type="password"
-                autoComplete="current-password"
-                required
-                placeholder="••••••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                icon={<Lock className="w-4 h-4" />}
-                disabled={isSubmitting}
-              />
+              <div className="space-y-1.5">
+                <Input
+                  label="Password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  placeholder="••••••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  icon={<Lock className="w-4 h-4" />}
+                  disabled={isSubmitting}
+                />
+                <div className="flex justify-end">
+                  <Link
+                    to="/forgot-password"
+                    className="text-xs font-medium text-sky-600 hover:text-sky-700 hover:underline underline-offset-2"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
+              </div>
 
               <Button
                 type="submit"
@@ -123,40 +243,11 @@ export const LoginPage: React.FC = () => {
                 isLoading={isSubmitting}
                 icon={<LogIn className="w-4 h-4" />}
                 className="mt-2"
+                data-testid="login-submit-btn"
               >
-                Sign In
+                {selectedPortal === 'STUDENT' ? 'Sign In to Student Portal' : 'Sign In'}
               </Button>
             </form>
-
-            {/* Demo Account Quick-Fill Buttons for Evaluation */}
-            <div className="mt-6 pt-6 border-t border-slate-100">
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-2.5">
-                Quick Test Credentials
-              </span>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleFillDemo('student@tgl.local')}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 transition text-center"
-                >
-                  Student
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleFillDemo('instructor@tgl.local')}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 transition text-center"
-                >
-                  Instructor
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleFillDemo('admin@tgl.local')}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 transition text-center"
-                >
-                  Admin
-                </button>
-              </div>
-            </div>
           </CardContent>
 
           <CardFooter className="justify-center text-xs text-slate-600">
