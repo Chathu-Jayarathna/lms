@@ -3,5 +3,43 @@
 @tailwind utilities;
 
 :root {
+  --tgl-bg-canvas: #f8fafc;
+  --tgl-surface-card: #ffffff;
+  --tgl-surface-subtle: #f1f5f9;
+  --tgl-border-subtle: #e2e8f0;
+  --tgl-text-primary: #0f172a;
+  --tgl-text-secondary: #475569;
+  --tgl-brand-500: #0284c7;
+  --tgl-brand-600: #0369a1;
+  --tgl-brand-700: #075985;
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    color: var(--tgl-text-primary);
+    background-color: var(--tgl-bg-canvas);
+  }
+
+  /* Ensure consistent keyboard-only focus indicators across all interactive elements */
+  :focus-visible {
+    outline: 2px solid #0284c7;
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
 }
