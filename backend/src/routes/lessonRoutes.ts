@@ -5,7 +5,7 @@ import { authenticateUser } from '../middlewares/auth.js';
 import { requireRole } from '../middlewares/requireRole.js';
 import { validate } from '../middlewares/validate.js';
 import { Role } from '@prisma/client';
-import { updateLessonSchema } from '../validations/curriculumValidation.js';
+import { updateLessonSchema, createLessonResourceSchema } from '../validations/curriculumValidation.js';
 
 export const lessonRouter = Router();
 
@@ -58,4 +58,20 @@ lessonRouter.delete(
   authenticateUser,
   requireRole(Role.INSTRUCTOR, Role.ADMIN),
   curriculumController.deleteLesson
+);
+
+// Attach or remove supplementary learning resources (files, documents, videos, links)
+lessonRouter.post(
+  '/:id/resources',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(createLessonResourceSchema),
+  curriculumController.addLessonResource
+);
+
+lessonRouter.delete(
+  '/:id/resources/:resourceId',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  curriculumController.deleteLessonResource
 );

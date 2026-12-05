@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const passwordValidation = z
+export const passwordValidation = z
   .string()
   .min(8, 'Password must be at least 8 characters long.')
   .max(100, 'Password cannot exceed 100 characters.')
@@ -41,7 +41,8 @@ export const loginSchema = z.object({
     .string()
     .trim()
     .toLowerCase()
-    .email('Please provide a valid email address.'),
+    .min(1, 'Please enter your email or username.')
+    .max(255, 'Email or username cannot exceed 255 characters.'),
   password: z.string().min(1, 'Password is required.'),
 });
 
@@ -63,7 +64,13 @@ export const updateProfileSchema = z.object({
     .string()
     .trim()
     .min(2, 'Name must be at least 2 characters long.')
-    .max(100, 'Name cannot exceed 100 characters.'),
+    .max(100, 'Name cannot exceed 100 characters.')
+    .optional(),
+  bio: z.string().trim().max(500, 'Bio cannot exceed 500 characters.').nullable().optional(),
+  timezone: z.string().trim().min(2).max(64).optional(),
+  dailyGoalMinutes: z.coerce.number().int().min(5).max(720).optional(),
+  emailNotifications: z.boolean().optional(),
+  studyReminders: z.boolean().optional(),
 });
 
 export const changePasswordSchema = z.object({
