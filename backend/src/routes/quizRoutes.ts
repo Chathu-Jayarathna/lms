@@ -8,6 +8,7 @@ import {
   updateQuizSchema,
   createQuestionSchema,
   updateQuestionSchema,
+  importQuestionsSchema,
   reorderQuestionsSchema,
   submitQuizSchema,
 } from '../validations/quizValidation.js';
@@ -38,6 +39,9 @@ quizRouter.get('/:id/attempts', authenticateUser, quizController.getMyQuizAttemp
 // -------------------------------------------------------------
 // Instructor / Admin Quiz Authoring & Inspection
 // -------------------------------------------------------------
+
+// Inspect attempt details with questions & scores (canonical alias for /api/attempts/:attemptId)
+quizRouter.get('/attempts/:attemptId', authenticateUser, quizController.getAttemptById);
 
 // Get quiz details (Safe questions for Student; full answerConfig for Instructor/Admin)
 quizRouter.get('/:id', authenticateUser, quizController.getQuizById);
@@ -94,6 +98,23 @@ quizRouter.get(
 // -------------------------------------------------------------
 // Question Management
 // -------------------------------------------------------------
+
+// Instructor release held exam / quiz results to students
+quizRouter.post(
+  '/:quizId/release-results',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  quizController.releaseQuizResults
+);
+
+// Import reusable questions from trainer question bank into quiz
+quizRouter.post(
+  '/:quizId/questions/import',
+  authenticateUser,
+  requireRole(Role.INSTRUCTOR, Role.ADMIN),
+  validate(importQuestionsSchema),
+  quizController.importQuestionsFromBank
+);
 
 // Add question to quiz
 quizRouter.post(

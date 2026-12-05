@@ -79,7 +79,16 @@ export const QuizResultPage: React.FC = () => {
   }
 
   const isAutoSubmit = (location.state as any)?.isAutoSubmit;
-  const isPassed = attempt ? attempt.percentage >= 70 : false;
+  const isResultsReleased = attempt
+    ? attempt.resultsReleased !== false &&
+      attempt.percentage !== null &&
+      attempt.percentage !== undefined
+    : true;
+  const passingThreshold = quiz?.passingPercentage ?? 70;
+  const isPassed =
+    attempt && isResultsReleased && attempt.percentage !== null && attempt.percentage !== undefined
+      ? attempt.percentage >= passingThreshold
+      : false;
   const remainingAttempts = quiz?.maxAttempts ? Math.max(0, quiz.maxAttempts - history.length) : 99;
 
   return (
@@ -123,11 +132,21 @@ export const QuizResultPage: React.FC = () => {
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <Badge
-                  variant={isPassed ? 'success' : 'danger'}
+                  variant={!isResultsReleased ? 'warning' : isPassed ? 'success' : 'danger'}
                   size="sm"
-                  className={isPassed ? 'bg-emerald-500/30 text-emerald-200 border-emerald-400/30' : 'bg-rose-500/30 text-rose-200 border-rose-400/30'}
+                  className={
+                    !isResultsReleased
+                      ? 'bg-amber-500/30 text-amber-200 border-amber-400/30'
+                      : isPassed
+                      ? 'bg-emerald-500/30 text-emerald-200 border-emerald-400/30'
+                      : 'bg-rose-500/30 text-rose-200 border-rose-400/30'
+                  }
                 >
-                  {isPassed ? 'Assessment Passed' : 'Needs Review'}
+                  {!isResultsReleased
+                    ? 'Awaiting Trainer Review / Release'
+                    : isPassed
+                    ? 'Assessment Passed'
+                    : 'Needs Review'}
                 </Badge>
                 <span className="text-xs text-slate-300">
                   Attempt #{attempt.attemptNumber}
@@ -139,18 +158,28 @@ export const QuizResultPage: React.FC = () => {
               </h1>
 
               <p className="text-xs sm:text-sm text-slate-300">
-                Passing threshold: 70% • Evaluated using automated criterion validation.
+                {!isResultsReleased
+                  ? 'Your responses are recorded safely. Scores and feedback will unlock once released by your trainer.'
+                  : `Passing threshold: ${passingThreshold}% • Server-verified assessment evaluation.`}
               </p>
             </div>
 
             {/* Score Ring / Pill */}
             <div className="sm:text-right shrink-0">
-              <span className="text-4xl sm:text-5xl font-black tracking-tight text-white block">
-                {attempt.percentage}%
-              </span>
-              <span className="text-xs text-slate-300 font-semibold block mt-1">
-                {attempt.score} of {attempt.maxScore} Total Marks
-              </span>
+              {isResultsReleased && attempt.percentage !== null && attempt.percentage !== undefined ? (
+                <>
+                  <span className="text-4xl sm:text-5xl font-black tracking-tight text-white block">
+                    {attempt.percentage}%
+                  </span>
+                  <span className="text-xs text-slate-300 font-semibold block mt-1">
+                    {attempt.score} of {attempt.maxScore} Total Marks
+                  </span>
+                </>
+              ) : (
+                <span className="text-lg font-bold text-amber-200 block">
+                  Pending Release
+                </span>
+              )}
             </div>
           </div>
 
@@ -195,62 +224,88 @@ export const QuizResultPage: React.FC = () => {
       )}
 
       {/* Question Feedback Breakdown if available */}
-      {attempt?.results && attempt.results.length > 0 && (
-        <Card className="border-slate-200">
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <BookOpen className="w-4 h-4 text-sky-600" />
-              Question Feedback & Answers Breakdown
-            </CardTitle>
-            <CardDescription>
-              Review your responses alongside verified explanations and instructor feedback.
-            </CardDescription>
-          </CardHeader>
+      {(() => {
+        const anyAttempt = attempt as any;
+        const breakdownList =
+          anyAttempt?.results && anyAttempt.results.length > 0
+            ? anyAttempt.results
+            : Array.isArray(anyAttempt?.answers) && anyAttempt.answers.length > 0
+            ? anyAttempt.answers.map((ans: any) => ({
+                questionId: ans.questionId,
+                questionText: ans.question?.questionText || 'Assessment Question',
+                selectedOptionId: ans.submittedAnswer,
+                submittedAnswer: ans.submittedAnswer,
+                marksAwarded: ans.awardedMarks || 0,
+                isCorrect: (ans.awardedMarks || 0) > 0,
+                explanation: ans.feedback,
+              }))
+            : [];
 
-          <CardContent className="divide-y divide-slate-100">
-            {attempt.results.map((resItem, qIdx) => (
-              <div key={resItem.questionId} className="py-4 space-y-2">
-                <div className="flex items-start justify-between gap-3 text-xs">
-                  <div className="flex items-start gap-2.5">
-                    <span className="font-bold text-slate-400 mt-0.5">Q{qIdx + 1}.</span>
-                    <div>
-                      <p className="font-semibold text-slate-900 text-sm">
-                        {resItem.questionText}
-                      </p>
-                      <p className="text-slate-600 text-xs mt-1">
-                        Your submitted answer:{' '}
-                        <strong className="text-slate-800 font-mono">
-                          {resItem.selectedOptionId || 'Unanswered'}
-                        </strong>
-                      </p>
+        if (breakdownList.length === 0) return null;
+
+        return (
+          <Card className="border-slate-200">
+            <CardHeader>
+              <CardTitle className="text-base flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-sky-600" />
+                Question Feedback & Answers Breakdown
+              </CardTitle>
+              <CardDescription>
+                Review your responses alongside verified explanations and instructor feedback.
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="divide-y divide-slate-100">
+              {breakdownList.map((resItem: any, qIdx: number) => {
+                const answerDisplay = Array.isArray(resItem.selectedOptionId || resItem.submittedAnswer)
+                  ? (resItem.selectedOptionId || resItem.submittedAnswer).join(', ')
+                  : String(resItem.selectedOptionId ?? resItem.submittedAnswer ?? 'Unanswered');
+
+                return (
+                  <div key={resItem.questionId} className="py-4 space-y-2">
+                    <div className="flex items-start justify-between gap-3 text-xs">
+                      <div className="flex items-start gap-2.5">
+                        <span className="font-bold text-slate-400 mt-0.5">Q{qIdx + 1}.</span>
+                        <div>
+                          <p className="font-semibold text-slate-900 text-sm">
+                            {resItem.questionText}
+                          </p>
+                          <p className="text-slate-600 text-xs mt-1">
+                            Your submitted answer:{' '}
+                            <strong className="text-slate-800 font-mono">
+                              {answerDisplay || 'Unanswered'}
+                            </strong>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        {resItem.isCorrect ? (
+                          <Badge variant="success" size="sm" className="flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            +{resItem.marksAwarded} Marks
+                          </Badge>
+                        ) : (
+                          <Badge variant="danger" size="sm" className="flex items-center gap-1">
+                            <XCircle className="w-3 h-3" />
+                            0 Marks
+                          </Badge>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="shrink-0 flex items-center gap-1.5">
-                    {resItem.isCorrect ? (
-                      <Badge variant="success" size="sm" className="flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" />
-                        +{resItem.marksAwarded} Marks
-                      </Badge>
-                    ) : (
-                      <Badge variant="danger" size="sm" className="flex items-center gap-1">
-                        <XCircle className="w-3 h-3" />
-                        0 Marks
-                      </Badge>
+                    {resItem.explanation && (
+                      <div className="ml-6 p-3 rounded-lg bg-sky-50 border border-sky-100 text-xs text-sky-900 leading-relaxed">
+                        <strong>Explanation:</strong> {resItem.explanation}
+                      </div>
                     )}
                   </div>
-                </div>
-
-                {resItem.explanation && (
-                  <div className="ml-6 p-3 rounded-lg bg-sky-50 border border-sky-100 text-xs text-sky-900 leading-relaxed">
-                    <strong>Explanation:</strong> {resItem.explanation}
-                  </div>
-                )}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
+                );
+              })}
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       {/* Past Attempts History Table */}
       <Card className="border-slate-200">
@@ -285,7 +340,14 @@ export const QuizResultPage: React.FC = () => {
               ) : (
                 history.map((h) => {
                   const isCurrent = h.id === attempt?.id;
-                  const passed = h.percentage >= 70;
+                  const hReleased =
+                    h.resultsReleased !== false &&
+                    h.percentage !== null &&
+                    h.percentage !== undefined;
+                  const passed =
+                    hReleased && h.percentage !== null && h.percentage !== undefined
+                      ? h.percentage >= passingThreshold
+                      : false;
 
                   return (
                     <TableRow key={h.id} className={isCurrent ? 'bg-sky-50/50' : ''}>
@@ -298,14 +360,14 @@ export const QuizResultPage: React.FC = () => {
                         )}
                       </TableCell>
                       <TableCell className="text-xs text-slate-700">
-                        {h.score} / {h.maxScore}
+                        {hReleased && h.score !== null && h.score !== undefined ? `${h.score} / ${h.maxScore}` : 'Pending'}
                       </TableCell>
                       <TableCell className="font-mono text-xs font-bold text-slate-800">
-                        {h.percentage}%
+                        {hReleased && h.percentage !== null && h.percentage !== undefined ? `${h.percentage}%` : '—'}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={passed ? 'success' : 'danger'} size="sm">
-                          {passed ? 'Passed' : 'Failed'}
+                        <Badge variant={!hReleased ? 'warning' : passed ? 'success' : 'danger'} size="sm">
+                          {!hReleased ? 'Submitted' : passed ? 'Passed' : 'Failed'}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-slate-500">
