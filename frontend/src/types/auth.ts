@@ -7,6 +7,13 @@ export interface User {
   email: string;
   role: Role;
   accountStatus: AccountStatus;
+  avatarFileId?: string | null;
+  avatarUrl?: string | null;
+  bio?: string | null;
+  timezone?: string;
+  dailyGoalMinutes?: number;
+  emailNotifications?: boolean;
+  studyReminders?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

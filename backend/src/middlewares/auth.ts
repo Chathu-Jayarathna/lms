@@ -30,6 +30,11 @@ export const authenticateUser = async (
     // Verify token cryptographic signature and expiration
     const payload = tokenService.verifyAuthToken(token);
 
+    // Check PostgreSQL-backed token revocation list so logout persists across restarts
+    if (payload.jti && (await tokenService.isTokenRevokedAsync(payload.jti))) {
+      throw ApiError.unauthorized('Token has been revoked upon logout. Please log in again.', 'TOKEN_REVOKED');
+    }
+
     // Verify user exists and status in database
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
@@ -39,6 +44,16 @@ export const authenticateUser = async (
         email: true,
         role: true,
         accountStatus: true,
+        trainerApprovalStatus: true,
+        organizationId: true,
+        departmentId: true,
+        avatarFileId: true,
+        avatarUrl: true,
+        bio: true,
+        timezone: true,
+        dailyGoalMinutes: true,
+        emailNotifications: true,
+        studyReminders: true,
       },
     });
 
@@ -87,6 +102,9 @@ export const optionalAuthenticateUser = async (
 
     try {
       const payload = tokenService.verifyAuthToken(token);
+      if (payload.jti && (await tokenService.isTokenRevokedAsync(payload.jti))) {
+        return next();
+      }
       const user = await prisma.user.findUnique({
         where: { id: payload.userId },
         select: {
@@ -95,6 +113,9 @@ export const optionalAuthenticateUser = async (
           email: true,
           role: true,
           accountStatus: true,
+          trainerApprovalStatus: true,
+          organizationId: true,
+          departmentId: true,
         },
       });
 

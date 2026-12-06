@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card';
@@ -12,16 +12,36 @@ import {
   ShieldCheck,
   Mail,
   CheckCircle2,
+  Upload,
+  Trash2,
 } from 'lucide-react';
 
 export const ProfilePage: React.FC = () => {
   const { user, refreshUser } = useAuth();
 
-  // Profile Edit State
+  // Profile Edit & Personal Learning Settings State
   const [name, setName] = useState(user?.name || '');
+  const [bio, setBio] = useState(user?.bio || '');
+  const [timezone, setTimezone] = useState(user?.timezone || 'UTC');
+  const [dailyGoalMinutes, setDailyGoalMinutes] = useState(String(user?.dailyGoalMinutes ?? 30));
+  const [emailNotifications, setEmailNotifications] = useState(user?.emailNotifications ?? true);
+  const [studyReminders, setStudyReminders] = useState(user?.studyReminders ?? true);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setName(user.name || '');
+      setBio(user.bio || '');
+      setTimezone(user.timezone || 'UTC');
+      setDailyGoalMinutes(String(user.dailyGoalMinutes ?? 30));
+      setEmailNotifications(user.emailNotifications ?? true);
+      setStudyReminders(user.studyReminders ?? true);
+    }
+  }, [user]);
 
   // Password Change State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -30,6 +50,41 @@ export const ProfilePage: React.FC = () => {
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProfileError(null);
+    setProfileSuccess(null);
+    setUploadingAvatar(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      await api.postFormData('/api/v1/uploads/profile-image', formData);
+      setProfileSuccess('Profile image updated securely.');
+      await refreshUser();
+    } catch (err: unknown) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to upload profile image (PNG/JPEG/WEBP/GIF, max 5 MB).');
+    } finally {
+      setUploadingAvatar(false);
+      if (avatarInputRef.current) avatarInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!user?.avatarFileId) return;
+    setUploadingAvatar(true);
+    setProfileError(null);
+    try {
+      await api.delete(`/api/v1/uploads/files/${user.avatarFileId}`);
+      setProfileSuccess('Profile image removed.');
+      await refreshUser();
+    } catch (err: unknown) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to remove profile image.');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,11 +98,19 @@ export const ProfilePage: React.FC = () => {
 
     setProfileSaving(true);
     try {
-      await api.patch('/api/v1/auth/profile', { name: name.trim() });
-      setProfileSuccess('Profile name updated successfully.');
+      const parsedGoal = Math.min(480, Math.max(5, parseInt(dailyGoalMinutes, 10) || 30));
+      await api.patch('/api/v1/auth/profile', {
+        name: name.trim(),
+        bio: bio.trim() || null,
+        timezone: timezone.trim() || 'UTC',
+        dailyGoalMinutes: parsedGoal,
+        emailNotifications,
+        studyReminders,
+      });
+      setProfileSuccess('Profile and personal learning settings saved.');
       await refreshUser();
     } catch (err: unknown) {
-      setProfileError(err instanceof Error ? err.message : 'Failed to update profile name.');
+      setProfileError(err instanceof Error ? err.message : 'Failed to update profile settings.');
     } finally {
       setProfileSaving(false);
     }
@@ -95,27 +158,69 @@ export const ProfilePage: React.FC = () => {
     <div className="space-y-8 max-w-4xl mx-auto">
       {/* Header Banner */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-sky-600 text-white flex items-center justify-center font-extrabold text-2xl shadow-sm shrink-0">
-            {user?.name ? user.name.charAt(0).toUpperCase() : 'U'}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            {user?.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.name || 'Profile avatar'}
+                className="w-16 h-16 rounded-2xl object-cover border border-slate-200 shadow-sm shrink-0"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-sky-600 text-white flex items-center justify-center font-extrabold text-2xl shadow-sm shrink-0">
+                {user?.name ? user.name.charAt(0).toUpperCase() : 'U'}
+              </div>
+            )}
+
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                  {user?.name}
+                </h1>
+                <Badge variant="info" size="sm">
+                  {user?.role}
+                </Badge>
+                <Badge variant="success" size="sm">
+                  {user?.accountStatus || 'ACTIVE'}
+                </Badge>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-500 flex items-center gap-2">
+                <Mail className="w-3.5 h-3.5" />
+                {user?.email}
+              </p>
+            </div>
           </div>
 
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                {user?.name}
-              </h1>
-              <Badge variant="info" size="sm">
-                {user?.role}
-              </Badge>
-              <Badge variant="success" size="sm">
-                {user?.accountStatus || 'ACTIVE'}
-              </Badge>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-500 flex items-center gap-2">
-              <Mail className="w-3.5 h-3.5" />
-              {user?.email}
-            </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => void handleAvatarUpload(e)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              icon={<Upload className="w-3.5 h-3.5" />}
+              isLoading={uploadingAvatar}
+              onClick={() => avatarInputRef.current?.click()}
+            >
+              {user?.avatarUrl ? 'Change Photo' : 'Upload Photo'}
+            </Button>
+            {user?.avatarFileId && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                icon={<Trash2 className="w-3.5 h-3.5 text-rose-600" />}
+                onClick={() => void handleRemoveAvatar()}
+                disabled={uploadingAvatar}
+              >
+                Remove
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -160,8 +265,74 @@ export const ProfilePage: React.FC = () => {
                 label="Email Address"
                 value={user?.email || ''}
                 disabled
-                helperText="Email address is permanently linked to your student credentials."
+                helperText={
+                  user?.role === 'INSTRUCTOR'
+                    ? 'Email address is permanently linked to your trainer credentials.'
+                    : 'Email address is permanently linked to your student credentials.'
+                }
               />
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {user?.role === 'INSTRUCTOR' ? 'Trainer Bio & Teaching Focus' : 'Learning Bio & Goals'}
+                </label>
+                <textarea
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  rows={2}
+                  maxLength={500}
+                  disabled={profileSaving}
+                  placeholder={
+                    user?.role === 'INSTRUCTOR'
+                      ? 'Share your facilitation expertise, industry background, or office hours...'
+                      : 'Share your employability goals or focus track...'
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Timezone"
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  placeholder="e.g. Asia/Kolkata or UTC"
+                  disabled={profileSaving}
+                />
+
+                <Input
+                  label="Daily Study Goal (Minutes)"
+                  type="number"
+                  min={5}
+                  max={480}
+                  value={dailyGoalMinutes}
+                  onChange={(e) => setDailyGoalMinutes(e.target.value)}
+                  disabled={profileSaving}
+                />
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={emailNotifications}
+                    onChange={(e) => setEmailNotifications(e.target.checked)}
+                    disabled={profileSaving}
+                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                  Receive course announcements & assessment email notifications
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={studyReminders}
+                    onChange={(e) => setStudyReminders(e.target.checked)}
+                    disabled={profileSaving}
+                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                  Enable daily study goal reminders
+                </label>
+              </div>
 
               <Button
                 type="submit"
