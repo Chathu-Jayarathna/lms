@@ -26,8 +26,19 @@ interface BackendHealthData {
   };
 }
 
+interface AiStatusData {
+  status: string;
+  provider: string;
+  model: string;
+  installedModels?: string[];
+  isConfigured: boolean;
+  zeroCostMode?: boolean;
+  message?: string;
+}
+
 export const DiagnosticsPage: React.FC = () => {
   const [backendHealth, setBackendHealth] = useState<BackendHealthData | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiStatusData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [lastChecked, setLastChecked] = useState<string>('');
@@ -35,18 +46,35 @@ export const DiagnosticsPage: React.FC = () => {
   const checkHealth = async () => {
     setLoading(true);
     setError(null);
-    try {
-      const data = await api.health.check();
-      setBackendHealth(data);
-    } catch (err: unknown) {
+    const [healthRes, aiRes] = await Promise.allSettled([
+      api.health.check(),
+      api.get<AiStatusData>('/api/v1/ai/status'),
+    ]);
+
+    if (healthRes.status === 'fulfilled') {
+      setBackendHealth(healthRes.value);
+    } else {
+      const err = healthRes.reason;
       const errMsg = err instanceof Error ? err.message : 'Failed to reach backend';
       setError(errMsg);
       setBackendHealth(null);
-    } finally {
-      setLoading(false);
-      setLastChecked(new Date().toLocaleTimeString());
     }
+
+    if (aiRes.status === 'fulfilled') {
+      setAiStatus(aiRes.value);
+    } else {
+      setAiStatus(null);
+    }
+
+    setLoading(false);
+    setLastChecked(new Date().toLocaleTimeString());
   };
+
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'active session';
+  const currentPort =
+    typeof window !== 'undefined'
+      ? window.location.port || (window.location.protocol === 'https:' ? '443' : '80')
+      : 'active';
 
   useEffect(() => {
     checkHealth();
@@ -104,9 +132,11 @@ export const DiagnosticsPage: React.FC = () => {
                 <span className="text-slate-400">TypeScript Mode:</span>
                 <span className="font-medium text-slate-700">Strict</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Port:</span>
-                <span className="font-mono text-slate-700">5173</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Origin / Port:</span>
+                <span className="font-mono text-slate-700 truncate" title={currentOrigin}>
+                  {currentPort}
+                </span>
               </div>
             </div>
           </CardContent>
@@ -212,11 +242,26 @@ export const DiagnosticsPage: React.FC = () => {
                 <Cpu className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-slate-900 text-base">
-                  AI Academic Support Subsystem Status
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Course-grounded contextual assistance engine
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-slate-900 text-base">
+                    AI Academic Support Subsystem Status
+                  </h3>
+                  {aiStatus ? (
+                    <Badge variant={aiStatus.isConfigured ? 'success' : 'warning'} size="sm">
+                      {aiStatus.isConfigured
+                        ? `Operational (${aiStatus.provider} · ${aiStatus.model})`
+                        : `Standby (${aiStatus.provider})`}
+                    </Badge>
+                  ) : (
+                    !loading && (
+                      <Badge variant="danger" size="sm">
+                        Unavailable
+                      </Badge>
+                    )
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {aiStatus?.message || 'Course-grounded contextual assistance engine'}
                 </p>
               </div>
             </div>

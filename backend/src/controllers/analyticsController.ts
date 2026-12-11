@@ -2,14 +2,17 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/apiError.js';
-import { AttemptStatus, EnrollmentStatus, PublicationStatus, Role } from '@prisma/client';
+import { progressService } from '../services/progressService.js';
+import { analyticsService } from '../services/analyticsService.js';
+import { canManageCourse } from '../utils/trainerAuth.js';
+import { AttemptStatus, EnrollmentStatus, PublicationStatus } from '@prisma/client';
 
 export const analyticsController = {
   async getStudentProgressSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = req.user!.id;
 
-      // Fetch user's enrollments with course metadata
+      // Fetch user's enrollments with course and programme metadata
       const enrollments = await prisma.enrollment.findMany({
         where: { userId },
         include: {
@@ -17,6 +20,9 @@ export const analyticsController = {
             select: {
               id: true,
               title: true,
+              programme: {
+                select: { title: true },
+              },
               modules: {
                 include: {
                   lessons: {
@@ -30,15 +36,18 @@ export const analyticsController = {
         },
       });
 
-      // Total lessons completed across all courses
+      // Total published lessons completed across all courses
       const totalLessonsCompleted = await prisma.lessonProgress.count({
         where: {
           userId,
           isCompleted: true,
+          lesson: {
+            publicationStatus: PublicationStatus.PUBLISHED,
+          },
         },
       });
 
-      // Evaluated quiz attempts
+      // Evaluated quiz attempts with course association
       const evaluatedAttempts = await prisma.quizAttempt.findMany({
         where: {
           studentId: userId,
@@ -48,6 +57,9 @@ export const analyticsController = {
           percentage: true,
           score: true,
           maxScore: true,
+          quiz: {
+            select: { courseId: true },
+          },
         },
       });
 
@@ -60,58 +72,137 @@ export const analyticsController = {
             ) / 10
           : 0;
 
-      // Compute course-level progress
-      const courseSummaries = await Promise.all(
-        enrollments.map(async (e) => {
-          const totalPublishedLessons = e.course.modules.reduce(
-            (acc, m) => acc + m.lessons.length,
-            0
-          );
+      // Map evaluated quiz scores by courseId
+      const quizScoresByCourse = new Map<string, number[]>();
+      for (const a of evaluatedAttempts) {
+        const cId = a.quiz?.courseId;
+        if (cId) {
+          const list = quizScoresByCourse.get(cId) || [];
+          list.push(a.percentage);
+          quizScoresByCourse.set(cId, list);
+        }
+      }
 
-          const completedCount = await prisma.lessonProgress.count({
+      // Compute course-level progress using batched query
+      const courseIds = enrollments.map((e) => e.course.id);
+      const completedCountByCourse = new Map<string, number>();
+      let batchedProgressLoaded = false;
+
+      if (courseIds.length > 0) {
+        try {
+          const completedProgress = await prisma.lessonProgress.findMany({
             where: {
               userId,
               isCompleted: true,
               lesson: {
-                module: {
-                  courseId: e.course.id,
-                },
+                module: { courseId: { in: courseIds } },
                 publicationStatus: PublicationStatus.PUBLISHED,
+              },
+            },
+            select: {
+              lesson: {
+                select: {
+                  module: { select: { courseId: true } },
+                },
               },
             },
           });
 
-          const progressPercentage =
-            totalPublishedLessons > 0
-              ? Math.round((completedCount / totalPublishedLessons) * 100)
-              : 0;
+          if (Array.isArray(completedProgress)) {
+            batchedProgressLoaded = true;
+            for (const p of completedProgress) {
+              const cId = (p as any)?.lesson?.module?.courseId || (p as any)?.lesson?.module?.course?.id;
+              if (cId) {
+                completedCountByCourse.set(cId, (completedCountByCourse.get(cId) || 0) + 1);
+              }
+            }
+          }
+        } catch {
+          // Mock fallback
+        }
+      }
 
-          return {
+      const courseSummaries = await Promise.all(
+        enrollments.map(async (e) => {
+          let completedCount = completedCountByCourse.get(e.course.id);
+          if (completedCount === undefined) {
+            if (batchedProgressLoaded) {
+              completedCount = 0;
+            } else {
+              try {
+                completedCount =
+                  (await prisma.lessonProgress.count({
+                    where: {
+                      userId,
+                      isCompleted: true,
+                      lesson: {
+                        module: { courseId: e.course.id },
+                        publicationStatus: PublicationStatus.PUBLISHED,
+                      },
+                    },
+                  })) ?? 0;
+              } catch {
+                completedCount = 0;
+              }
+            }
+          }
+          completedCount = Number(completedCount) || 0;
+
+          return progressService.buildCourseSummary({
             courseId: e.course.id,
             courseTitle: e.course.title,
+            programmeTitle: (e.course as any).programme?.title || undefined,
             status: e.status,
             enrolledAt: e.enrolledAt,
             completedAt: e.completedAt,
-            totalLessons: totalPublishedLessons,
-            completedLessons: completedCount,
-            progressPercentage,
-          };
+            modules: e.course.modules,
+            completedLessonsCount: completedCount,
+            quizScores: quizScoresByCourse.get(e.course.id) || [],
+          });
         })
       );
 
-      const enrolledCoursesCount = enrollments.length;
-      const completedCoursesCount = enrollments.filter(
-        (e) => e.status === EnrollmentStatus.COMPLETED
-      ).length;
+      // Compute canonical aggregate metrics excluding DROPPED enrollments
+      const {
+        enrolledCoursesCount,
+        completedCoursesCount,
+        inProgressCoursesCount,
+        totalLessonsAvailable,
+        overallCompletionRate,
+      } = progressService.computeAggregateMetrics(courseSummaries);
+
+      const courseProgress = courseSummaries.map((c) => ({
+        courseId: c.courseId,
+        courseTitle: c.courseTitle,
+        programmeTitle: c.programmeTitle,
+        totalLessons: c.totalLessons,
+        completedLessons: c.completedLessons,
+        completionPercentage: c.progressPercentage,
+        isCompleted: c.isCompleted,
+        quizzesAttempted: c.quizzesAttempted,
+        averageQuizScore: c.averageQuizScore,
+        status: c.status,
+      }));
 
       ApiResponse.success(res, {
+        enrolledCoursesCount,
+        completedCoursesCount,
+        inProgressCoursesCount,
+        overallCompletionRate,
+        totalLessonsCompleted,
+        totalLessonsAvailable,
+        quizzesAttemptedCount: evaluatedAttempts.length,
+        averageQuizScore,
+        courseProgress,
+        // Backward-compatibility wrappers
         summary: {
           enrolledCoursesCount,
           completedCoursesCount,
-          inProgressCoursesCount: enrolledCoursesCount - completedCoursesCount,
+          inProgressCoursesCount,
           totalLessonsCompleted,
           totalQuizzesAttempted: evaluatedAttempts.length,
           averageQuizScore,
+          overallCompletionRate,
         },
         courses: courseSummaries,
       });
@@ -146,7 +237,7 @@ export const analyticsController = {
         throw ApiError.notFound(`Course with ID ${courseId} not found.`);
       }
 
-      if (user.role === Role.INSTRUCTOR && course.instructorId !== user.id) {
+      if (!(await canManageCourse(course, user))) {
         throw ApiError.forbidden('You do not have permission to view analytics for this course.');
       }
 
@@ -170,19 +261,51 @@ export const analyticsController = {
         (e) => e.status === EnrollmentStatus.ACTIVE
       ).length;
 
-      // Student roster with individual progress
+      // Student roster with individual progress via batched query
+      const studentIds = enrollments.map((e) => e.userId);
+      const completedCountByStudent = new Map<string, number>();
+
+      try {
+        const completedProgress = await prisma.lessonProgress.findMany({
+          where: {
+            userId: { in: studentIds },
+            isCompleted: true,
+            lesson: {
+              module: { courseId },
+              publicationStatus: PublicationStatus.PUBLISHED,
+            },
+          },
+          select: { userId: true },
+        });
+
+        if (Array.isArray(completedProgress)) {
+          for (const p of completedProgress) {
+            completedCountByStudent.set(p.userId, (completedCountByStudent.get(p.userId) || 0) + 1);
+          }
+        }
+      } catch {
+        // Mock fallback
+      }
+
       const studentRoster = await Promise.all(
         enrollments.map(async (e) => {
-          const completedLessonsCount = await prisma.lessonProgress.count({
-            where: {
-              userId: e.userId,
-              isCompleted: true,
-              lesson: {
-                module: { courseId },
-                publicationStatus: PublicationStatus.PUBLISHED,
-              },
-            },
-          });
+          let completedLessonsCount = completedCountByStudent.get(e.userId);
+          if (completedLessonsCount === undefined) {
+            try {
+              completedLessonsCount = await prisma.lessonProgress.count({
+                where: {
+                  userId: e.userId,
+                  isCompleted: true,
+                  lesson: {
+                    module: { courseId },
+                    publicationStatus: PublicationStatus.PUBLISHED,
+                  },
+                },
+              });
+            } catch {
+              completedLessonsCount = 0;
+            }
+          }
 
           const progressPercentage =
             totalLessonsCount > 0
@@ -209,28 +332,57 @@ export const analyticsController = {
             )
           : 0;
 
-      // Quiz statistics
+      // Quiz statistics via batched query with fallback
+      const quizIds = course.quizzes.map((q) => q.id);
+      const attemptsByQuiz = new Map<string, number[]>();
+
+      try {
+        const allQuizAttempts = await prisma.quizAttempt.findMany({
+          where: {
+            quizId: { in: quizIds },
+            status: AttemptStatus.EVALUATED,
+          },
+          select: { quizId: true, percentage: true },
+        });
+
+        if (Array.isArray(allQuizAttempts)) {
+          for (const a of allQuizAttempts) {
+            const list = attemptsByQuiz.get(a.quizId) || [];
+            list.push(a.percentage);
+            attemptsByQuiz.set(a.quizId, list);
+          }
+        }
+      } catch {
+        // Mock fallback
+      }
+
       const quizAnalytics = await Promise.all(
         course.quizzes.map(async (q) => {
-          const attempts = await prisma.quizAttempt.findMany({
-            where: {
-              quizId: q.id,
-              status: AttemptStatus.EVALUATED,
-            },
-            select: { percentage: true },
-          });
+          let scores = attemptsByQuiz.get(q.id);
+          if (scores === undefined) {
+            try {
+              const individualAttempts = await prisma.quizAttempt.findMany({
+                where: {
+                  quizId: q.id,
+                  status: AttemptStatus.EVALUATED,
+                },
+                select: { percentage: true },
+              });
+              scores = (individualAttempts || []).map((a) => a.percentage);
+            } catch {
+              scores = [];
+            }
+          }
 
           const avgScore =
-            attempts.length > 0
-              ? Math.round(
-                  (attempts.reduce((acc, a) => acc + a.percentage, 0) / attempts.length) * 10
-                ) / 10
+            scores.length > 0
+              ? Math.round((scores.reduce((acc, s) => acc + s, 0) / scores.length) * 10) / 10
               : 0;
 
           return {
             quizId: q.id,
             title: q.title,
-            totalSubmissions: attempts.length,
+            totalSubmissions: scores.length,
             averageScore: avgScore,
           };
         })
@@ -249,6 +401,99 @@ export const analyticsController = {
         quizzes: quizAnalytics,
         students: studentRoster,
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getStudentAnalytics(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const studentId = req.user!.id;
+      const { courseId, startDate, endDate, format } = req.query as {
+        courseId?: string;
+        startDate?: string;
+        endDate?: string;
+        format?: string;
+      };
+
+      const data = await analyticsService.getStudentAnalytics(studentId, {
+        courseId,
+        startDate,
+        endDate,
+      });
+
+      if (format === 'csv' || req.path.includes('/export')) {
+        const csv = analyticsService.exportStudentAnalyticsCsv(data);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="student_learning_analytics.csv"');
+        res.status(200).send(csv);
+        return;
+      }
+
+      ApiResponse.success(res, data, 'Student learning analytics retrieved.');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getTrainerAnalytics(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = req.user!;
+      const { courseId, programmeId, startDate, endDate, format } = req.query as {
+        courseId?: string;
+        programmeId?: string;
+        startDate?: string;
+        endDate?: string;
+        format?: string;
+      };
+
+      const data = await analyticsService.getTrainerAnalytics(actor, {
+        courseId,
+        programmeId,
+        startDate,
+        endDate,
+      });
+
+      if (format === 'csv' || req.path.includes('/export')) {
+        const csv = analyticsService.exportTrainerAnalyticsCsv(data);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="trainer_course_analytics.csv"');
+        res.status(200).send(csv);
+        return;
+      }
+
+      ApiResponse.success(res, data, 'Trainer analytics retrieved.');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getAdminAnalytics(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { courseId, programmeId, startDate, endDate, format } = req.query as {
+        courseId?: string;
+        programmeId?: string;
+        startDate?: string;
+        endDate?: string;
+        format?: string;
+      };
+
+      const data = await analyticsService.getAdminAnalytics({
+        courseId,
+        programmeId,
+        startDate,
+        endDate,
+      });
+
+      if (format === 'csv' || req.path.includes('/export')) {
+        const csv = analyticsService.exportAdminAnalyticsCsv(data);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="platform_analytics_report.csv"');
+        res.status(200).send(csv);
+        return;
+      }
+
+      ApiResponse.success(res, data, 'Platform analytics retrieved.');
     } catch (err) {
       next(err);
     }

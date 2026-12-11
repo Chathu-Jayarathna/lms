@@ -8,6 +8,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Alert } from '../../components/ui/Alert';
 import { Modal } from '../../components/ui/Modal';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
+import { Textarea } from '../../components/ui/Textarea';
 import {
   Award,
   Clock,
@@ -42,11 +43,14 @@ export const QuizPlayerPage: React.FC = () => {
   // Questions and selected answers (map of questionId -> selectedOptionId)
   const [questions, setQuestions] = useState<Question[]>([]);
   const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, any>>({});
 
-  // Timer state
+  // Timer & autosave state
   const [timeLeftSeconds, setTimeLeftSeconds] = useState<number | null>(null);
+  const [autosaveStatus, setAutosaveStatus] = useState<string | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const autosaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const hasUserInteractedRef = useRef(false);
 
   // Submit confirmation modal
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
@@ -60,6 +64,11 @@ export const QuizPlayerPage: React.FC = () => {
       const res = await api.get<any>(`/api/v1/quizzes/${quizId}`);
       const quizData: Quiz = res?.quiz || res?.data || res;
       setQuiz(quizData);
+      if (typeof (quizData as any).remainingAttempts === 'number') {
+        setRemainingAttempts((quizData as any).remainingAttempts);
+      } else if (typeof quizData.maxAttempts === 'number') {
+        setRemainingAttempts(quizData.maxAttempts);
+      }
 
       if (quizData.questions && quizData.questions.length > 0) {
         setQuestions(quizData.questions);
@@ -101,8 +110,10 @@ export const QuizPlayerPage: React.FC = () => {
         setAnswers(payload.attempt.answers);
       }
 
-      // Initialize countdown timer if time limit exists
-      if (loadedQuiz?.timeLimitMinutes && loadedQuiz.timeLimitMinutes > 0) {
+      // Initialize countdown timer with server-authoritative remaining time
+      if (payload?.attempt?.remainingTimeSeconds !== undefined) {
+        setTimeLeftSeconds(payload.attempt.remainingTimeSeconds);
+      } else if (loadedQuiz?.timeLimitMinutes && loadedQuiz.timeLimitMinutes > 0) {
         setTimeLeftSeconds(loadedQuiz.timeLimitMinutes * 60);
       }
 
@@ -133,11 +144,65 @@ export const QuizPlayerPage: React.FC = () => {
     }
   }, [mode, timeLeftSeconds]);
 
-  // Handle option selection
-  const handleSelectOption = (questionId: string, optionValue: string) => {
+  // Debounced autosave when answers change during an active attempt
+  useEffect(() => {
+    if (mode !== 'IN_PROGRESS' || !attemptId || !hasUserInteractedRef.current) return;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+
+    autosaveTimerRef.current = setTimeout(async () => {
+      const answersPayload = Object.entries(answers)
+        .filter(([_, optVal]) => optVal !== undefined && optVal !== null && optVal !== '' && !(Array.isArray(optVal) && optVal.length === 0))
+        .map(([qId, optVal]) => ({
+          questionId: qId,
+          submittedAnswer: optVal,
+        }));
+      if (answersPayload.length === 0) return;
+
+      try {
+        await api.put(`/api/v1/attempts/${attemptId}/answers`, { answers: answersPayload });
+        setAutosaveStatus('Autosaved');
+      } catch {
+        // Ignore silent background autosave errors
+      }
+    }, 1500);
+
+    return () => {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    };
+  }, [answers, attemptId, mode]);
+
+  // Handle option selection for single, true/false, multiple choice, or multiple select
+  const handleSelectOption = (questionId: string, optionValue: string, isMultiple = false) => {
+    hasUserInteractedRef.current = true;
+    setAutosaveStatus(null);
+    setAnswers((prev) => {
+      if (isMultiple) {
+        const currentList: string[] = Array.isArray(prev[questionId])
+          ? prev[questionId]
+          : prev[questionId]
+          ? [String(prev[questionId])]
+          : [];
+        const nextList = currentList.includes(optionValue)
+          ? currentList.filter((item) => item !== optionValue)
+          : [...currentList, optionValue];
+        return {
+          ...prev,
+          [questionId]: nextList,
+        };
+      }
+      return {
+        ...prev,
+        [questionId]: optionValue,
+      };
+    });
+  };
+
+  const handleTextAnswerChange = (questionId: string, text: string) => {
+    hasUserInteractedRef.current = true;
+    setAutosaveStatus(null);
     setAnswers((prev) => ({
       ...prev,
-      [questionId]: optionValue,
+      [questionId]: text,
     }));
   };
 
@@ -147,12 +212,13 @@ export const QuizPlayerPage: React.FC = () => {
     setSavingDraft(true);
     setFeedbackMsg(null);
     try {
-      // Format as expected by backend validator
-      const answersPayload = Object.entries(answers).map(([qId, optVal]) => ({
-        questionId: qId,
-        selectedOptionId: optVal,
-        submittedAnswer: optVal,
-      }));
+      const answersPayload = Object.entries(answers)
+        .filter(([_, optVal]) => optVal !== undefined && optVal !== null && optVal !== '' && !(Array.isArray(optVal) && optVal.length === 0))
+        .map(([qId, optVal]) => ({
+          questionId: qId,
+          selectedOptionId: Array.isArray(optVal) ? optVal.join(', ') : String(optVal),
+          submittedAnswer: optVal,
+        }));
 
       await api.put(`/api/v1/attempts/${attemptId}/answers`, {
         answers: answersPayload,
@@ -173,11 +239,13 @@ export const QuizPlayerPage: React.FC = () => {
     setIsSubmitModalOpen(false);
     setError(null);
     try {
-      const answersPayload = Object.entries(answers).map(([qId, optVal]) => ({
-        questionId: qId,
-        selectedOptionId: optVal,
-        submittedAnswer: optVal,
-      }));
+      const answersPayload = Object.entries(answers)
+        .filter(([_, optVal]) => optVal !== undefined && optVal !== null && optVal !== '' && !(Array.isArray(optVal) && optVal.length === 0))
+        .map(([qId, optVal]) => ({
+          questionId: qId,
+          selectedOptionId: Array.isArray(optVal) ? optVal.join(', ') : String(optVal),
+          submittedAnswer: optVal,
+        }));
 
       const res = await api.post<any>(`/api/v1/attempts/${attemptId}/submit`, {
         answers: answersPayload,
@@ -313,6 +381,11 @@ export const QuizPlayerPage: React.FC = () => {
                 <li>Once submitted, detailed question explanations and scorecards will be presented.</li>
               </ul>
             </div>
+            {Boolean(quiz?.maxAttempts && remainingAttempts <= 0) && (
+              <Alert variant="warning" title="Attempt Limit Reached">
+                You have used all {quiz?.maxAttempts} allowed attempts for this assessment. You can review your past scorecards in Attempt History.
+              </Alert>
+            )}
           </CardContent>
 
           <CardFooter className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50/60 border-t border-slate-100 pt-4">
@@ -328,9 +401,10 @@ export const QuizPlayerPage: React.FC = () => {
               variant="primary"
               size="md"
               icon={<Award className="w-4 h-4" />}
+              disabled={Boolean(quiz?.maxAttempts && remainingAttempts <= 0)}
               onClick={handleStartAttempt}
             >
-              Start Assessment Now
+              {quiz?.maxAttempts && remainingAttempts <= 0 ? 'No Attempts Remaining' : 'Start Assessment Now'}
             </Button>
           </CardFooter>
         </Card>
@@ -375,7 +449,7 @@ export const QuizPlayerPage: React.FC = () => {
             isLoading={savingDraft}
             onClick={handleSaveDraft}
           >
-            Save Draft
+            {autosaveStatus === 'Autosaved' ? 'Autosaved' : 'Save Draft'}
           </Button>
 
           <Button
@@ -445,18 +519,52 @@ export const QuizPlayerPage: React.FC = () => {
             </CardTitle>
           </CardHeader>
 
-          <CardContent className="pt-6 space-y-3">
-            {/* Options list */}
-            {activeQuestion.options && activeQuestion.options.length > 0 ? (
-              <div className="space-y-2.5" role="radiogroup" aria-label="Question options">
+          <CardContent className="pt-6 space-y-4">
+            {activeQuestion.questionType === 'SHORT_ANSWER' ||
+            activeQuestion.questionType === 'LONG_ANSWER' ? (
+              <Textarea
+                id={`text-answer-${activeQuestion.id}`}
+                label={
+                  activeQuestion.questionType === 'LONG_ANSWER'
+                    ? 'Long-Form Written Response'
+                    : 'Short Written Answer'
+                }
+                rows={activeQuestion.questionType === 'LONG_ANSWER' ? 7 : 3}
+                placeholder="Enter your written response here..."
+                value={answers[activeQuestion.id] || ''}
+                onChange={(e) => handleTextAnswerChange(activeQuestion.id, e.target.value)}
+              />
+            ) : activeQuestion.options && activeQuestion.options.length > 0 ? (
+              <div
+                className="space-y-2.5"
+                role={
+                  activeQuestion.questionType === 'MULTIPLE_CHOICE' ||
+                  activeQuestion.questionType === 'MULTIPLE_SELECT'
+                    ? 'group'
+                    : 'radiogroup'
+                }
+                aria-label="Question options"
+              >
+                {(activeQuestion.questionType === 'MULTIPLE_CHOICE' ||
+                  activeQuestion.questionType === 'MULTIPLE_SELECT') && (
+                  <p className="text-xs text-sky-800 font-medium bg-sky-50 px-3 py-1.5 rounded-lg border border-sky-100 mb-2">
+                    Multiple Select: Select all options that apply.
+                  </p>
+                )}
                 {activeQuestion.options.map((option: any, optIdx: number) => {
-                  const optId = typeof option === 'object' ? option.id : String(optIdx);
                   const optText = typeof option === 'object' ? option.text : String(option);
-                  const isSelected = answers[activeQuestion.id] === optId;
+                  const optVal = typeof option === 'object' ? option.text || option.id : String(option);
+                  const isMultiple =
+                    activeQuestion.questionType === 'MULTIPLE_CHOICE' ||
+                    activeQuestion.questionType === 'MULTIPLE_SELECT';
+                  const currentAns = answers[activeQuestion.id];
+                  const isSelected = isMultiple
+                    ? Array.isArray(currentAns) && currentAns.includes(optVal)
+                    : currentAns === optVal;
 
                   return (
                     <label
-                      key={optId}
+                      key={typeof option === 'object' ? option.id || optIdx : optIdx}
                       className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors duration-150 ${
                         isSelected
                           ? 'border-sky-500 bg-sky-50/60 text-sky-950 font-semibold ring-1 ring-sky-400'
@@ -464,12 +572,14 @@ export const QuizPlayerPage: React.FC = () => {
                       }`}
                     >
                       <input
-                        type="radio"
+                        type={isMultiple ? 'checkbox' : 'radio'}
                         name={`question-${activeQuestion.id}`}
-                        value={optId}
+                        value={optVal}
                         checked={isSelected}
-                        onChange={() => handleSelectOption(activeQuestion.id, optId)}
-                        className="mt-1 h-4 w-4 text-sky-600 border-slate-300 focus:ring-sky-500 shrink-0"
+                        onChange={() => handleSelectOption(activeQuestion.id, optVal, isMultiple)}
+                        className={`mt-1 h-4 w-4 text-sky-600 border-slate-300 focus:ring-sky-500 shrink-0 ${
+                          isMultiple ? 'rounded' : ''
+                        }`}
                       />
                       <span className="text-xs sm:text-sm leading-relaxed">{optText}</span>
                     </label>
