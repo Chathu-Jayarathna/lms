@@ -1,0 +1,9 @@
+export { AdminDashboardPage } from './AdminDashboardPage';
+export { UserDirectoryPage } from './UserDirectoryPage';
+export { UserDetailPage } from './UserDetailPage';
+export { OrganizationAdminPage } from './OrganizationAdminPage';
+export { ProgrammeManagementPage } from './ProgrammeManagementPage';
+export { AdminEnrollmentsPage } from './AdminEnrollmentsPage';
+export { CourseOversightPage } from './CourseOversightPage';
+export { AdminReportsPage } from './AdminReportsPage';
+export { SystemHealthPage } from './SystemHealthPage';

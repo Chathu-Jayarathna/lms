@@ -141,7 +141,7 @@ export const RegisterPage: React.FC = () => {
               />
 
               <p className="text-[11px] text-slate-500 leading-relaxed pt-1">
-                By registering, you agree to comply with Thakral Global Learning academic integrity standards and ethical workplace training policies.
+                After registering, browse our certification programmes and submit a programme enrollment request for Administrator approval to unlock courses and learning materials.
               </p>
 
               <Button
