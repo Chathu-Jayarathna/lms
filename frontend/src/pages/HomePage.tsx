@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   ArrowRight,
   Activity,
+  BookOpen,
+  Layers,
 } from 'lucide-react';
 
 export const HomePage: React.FC = () => {
@@ -60,6 +62,24 @@ export const HomePage: React.FC = () => {
           <Button
             size="lg"
             variant="outline"
+            icon={<Layers className="w-5 h-5 text-sky-600" />}
+            onClick={() => navigate('/programmes')}
+          >
+            Certification Programmes
+          </Button>
+
+          <Button
+            size="lg"
+            variant="outline"
+            icon={<BookOpen className="w-5 h-5 text-sky-600" />}
+            onClick={() => navigate('/courses')}
+          >
+            Browse Course Catalogue
+          </Button>
+
+          <Button
+            size="lg"
+            variant="outline"
             icon={<Activity className="w-5 h-5 text-sky-600" />}
             onClick={() => navigate('/diagnostics')}
           >
@@ -102,8 +122,8 @@ export const HomePage: React.FC = () => {
               <ShieldCheck className="w-5 h-5" />
             </div>
             <h3 className="font-bold text-slate-900 text-base">Enterprise Security & RBAC</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Decoupled architecture with Argon2id password hashing, HttpOnly session cookies, per-user rate
+              <p className="text-xs text-slate-600 leading-relaxed">
+              Decoupled architecture with bcrypt password hashing, HttpOnly session cookies, per-user rate
               limits, strict role authorization, and complete assessment isolation.
             </p>
           </CardContent>

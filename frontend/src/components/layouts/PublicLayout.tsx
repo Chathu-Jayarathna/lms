@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../ui/Button';
-import { Menu, X, LogIn, UserPlus, LogOut, LayoutDashboard, ShieldCheck, Activity } from 'lucide-react';
+import { Menu, X, LogIn, UserPlus, LogOut, LayoutDashboard, ShieldCheck, Activity, BookOpen, Layers } from 'lucide-react';
 
 export const PublicLayout: React.FC = () => {
   const { user, isAuthenticated, logout } = useAuth();
@@ -30,7 +30,13 @@ export const PublicLayout: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
       {/* Top Navigation Bar */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs">
+      <header className="bg-white/95 backdrop-blur-sm border-b border-slate-200 sticky top-0 z-40 shadow-sm">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:bg-sky-700 focus:text-white focus:rounded-lg focus:text-xs focus:font-semibold"
+        >
+          Skip to main content
+        </a>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             {/* Logo and Brand */}
@@ -58,11 +64,32 @@ export const PublicLayout: React.FC = () => {
                   Home
                 </Link>
                 <Link
+                  to="/programmes"
+                  className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:text-sky-600 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
+                >
+                  <Layers className="w-3.5 h-3.5 text-sky-600" />
+                  Programmes
+                </Link>
+                <Link
+                  to="/courses"
+                  className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:text-sky-600 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-sky-600" />
+                  Browse Courses
+                </Link>
+                <Link
                   to="/diagnostics"
                   className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:text-sky-600 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
                 >
                   <Activity className="w-3.5 h-3.5 text-sky-500" />
                   System Diagnostics
+                </Link>
+                <Link
+                  to="/verify"
+                  className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:text-sky-600 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  Verify Credential
                 </Link>
               </nav>
             </div>
@@ -142,12 +169,36 @@ export const PublicLayout: React.FC = () => {
               Home
             </Link>
             <Link
+              to="/programmes"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+            >
+              <Layers className="w-4 h-4 text-sky-600" />
+              Programmes
+            </Link>
+            <Link
+              to="/courses"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+            >
+              <BookOpen className="w-4 h-4 text-sky-600" />
+              Browse Courses
+            </Link>
+            <Link
               to="/diagnostics"
               onClick={() => setMobileMenuOpen(false)}
               className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
             >
               <Activity className="w-4 h-4 text-sky-500" />
               System Diagnostics
+            </Link>
+            <Link
+              to="/verify"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              Verify Credential
             </Link>
 
             <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
@@ -216,7 +267,7 @@ export const PublicLayout: React.FC = () => {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full">
+      <main id="main-content" className="flex-1 w-full">
         <Outlet />
       </main>
 
