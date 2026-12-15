@@ -9,11 +9,28 @@ import {
   explainConceptSchema,
   summarizeContentSchema,
   generatePracticeQuizSchema,
+  aiCoachRequestSchema,
 } from '../validations/aiValidation.js';
 
 export const aiRouter = Router();
 
-// 1. Multi-turn Chat & Academic Q&A (POST /api/ai/chat and POST /api/ai/qa)
+// 0. AI Service Operational & Provider Configuration Health Status (GET /api/v1/ai/status)
+aiRouter.get('/status', (req, res) => aiController.getStatus(req, res));
+
+// 0b. Optional Local Model Warmup (POST /api/v1/ai/warmup)
+aiRouter.post('/warmup', authenticateUser, aiRateLimiter, (req, res, next) =>
+  aiController.warmup(req, res, next)
+);
+
+// 1. Multi-turn Chat, Streaming SSE Chat & Academic Q&A
+aiRouter.post(
+  '/chat/stream',
+  authenticateUser,
+  aiRateLimiter,
+  validate(chatSchema),
+  (req, res, next) => aiController.streamChat(req, res, next)
+);
+
 aiRouter.post(
   '/chat',
   authenticateUser,
@@ -56,6 +73,37 @@ aiRouter.post(
   validate(generatePracticeQuizSchema),
   (req, res, next) => aiController.generatePracticeQuiz(req, res, next)
 );
+
+// 4b. Guided Learning Intelligence Coach (Study Plan, Revision, Gaps, Performance, Competencies)
+aiRouter.post(
+  '/coach',
+  authenticateUser,
+  aiRateLimiter,
+  validate(aiCoachRequestSchema),
+  (req, res, next) => aiController.coach(req, res, next)
+);
+
+aiRouter.post('/study-plan', authenticateUser, aiRateLimiter, (req, res, next) => {
+  req.body = { ...(req.body || {}), mode: 'STUDY_PLAN' };
+  const parsed = aiCoachRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    next(parsed.error);
+    return;
+  }
+  req.body = parsed.data;
+  void aiController.coach(req, res, next);
+});
+
+aiRouter.post('/revision-questions', authenticateUser, aiRateLimiter, (req, res, next) => {
+  req.body = { ...(req.body || {}), mode: 'REVISION_QUESTIONS' };
+  const parsed = aiCoachRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    next(parsed.error);
+    return;
+  }
+  req.body = parsed.data;
+  void aiController.coach(req, res, next);
+});
 
 // 5. Interaction History (GET & DELETE /api/ai/conversations)
 aiRouter.get('/conversations', authenticateUser, aiRateLimiter, (req, res, next) =>

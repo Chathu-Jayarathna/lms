@@ -3,12 +3,14 @@ import request from 'supertest';
 import { app } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
 import { tokenService } from '../src/services/tokenService.js';
+import { storageService } from '../src/services/storageService.js';
 import {
   Role,
   AccountStatus,
   ProgrammeType,
   ProgrammeStatus,
   PublicationStatus,
+  CourseApprovalStatus,
   ContentType,
   EnrollmentStatus,
 } from '@prisma/client';
@@ -36,6 +38,7 @@ vi.mock('../src/lib/prisma.js', () => {
         delete: vi.fn(),
       },
       module: {
+        count: vi.fn().mockResolvedValue(1),
         findMany: vi.fn(),
         findFirst: vi.fn(),
         findUnique: vi.fn(),
@@ -45,7 +48,7 @@ vi.mock('../src/lib/prisma.js', () => {
         delete: vi.fn(),
       },
       lesson: {
-        count: vi.fn(),
+        count: vi.fn().mockResolvedValue(1),
         findFirst: vi.fn(),
         findUnique: vi.fn(),
         create: vi.fn(),
@@ -54,6 +57,7 @@ vi.mock('../src/lib/prisma.js', () => {
         delete: vi.fn(),
       },
       enrollment: {
+        count: vi.fn().mockResolvedValue(0),
         findMany: vi.fn(),
         findUnique: vi.fn(),
         create: vi.fn(),
@@ -157,6 +161,7 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
     programmeId: sampleProgramme.id,
     instructorId: instructorUser.id,
     publicationStatus: PublicationStatus.PUBLISHED,
+    approvalStatus: CourseApprovalStatus.APPROVED,
     createdAt: new Date(),
     updatedAt: new Date(),
     instructor: { id: instructorUser.id, name: instructorUser.name, email: instructorUser.email },
@@ -605,23 +610,57 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
       expect(response.body.data.course.instructorId).toBe(validUUID2);
     });
 
-    it('POST /api/v1/courses/:id/publish should allow author INSTRUCTOR to publish course', async () => {
+    it('POST /api/v1/courses/:id/publish should reject INSTRUCTOR self-publishing without Admin approval (403 COURSE_APPROVAL_REQUIRED)', async () => {
       (prisma.course.findUnique as any).mockResolvedValue({
         ...sampleCourse,
         publicationStatus: PublicationStatus.DRAFT,
-      });
-      (prisma.course.update as any).mockResolvedValue({
-        ...sampleCourse,
-        publicationStatus: PublicationStatus.PUBLISHED,
+        approvalStatus: CourseApprovalStatus.NONE,
       });
 
       const response = await request(app)
         .post(`/api/v1/courses/${sampleCourse.id}/publish`)
         .set('Authorization', `Bearer ${instructorToken}`);
 
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_APPROVAL_REQUIRED');
+    });
+
+    it('POST /api/v1/courses/:id/publish should allow ADMIN to publish an APPROVED course', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue({
+        ...sampleCourse,
+        publicationStatus: PublicationStatus.DRAFT,
+        approvalStatus: CourseApprovalStatus.APPROVED,
+      });
+      (prisma.course.update as any).mockResolvedValue({
+        ...sampleCourse,
+        publicationStatus: PublicationStatus.PUBLISHED,
+        approvalStatus: CourseApprovalStatus.APPROVED,
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/publish`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.data.course.publicationStatus).toBe(PublicationStatus.PUBLISHED);
+    });
+
+    it('POST /api/v1/courses/:id/publish should reject publishing a non-approved/pending course with 400 COURSE_MUST_BE_APPROVED_FIRST', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue({
+        ...sampleCourse,
+        publicationStatus: PublicationStatus.DRAFT,
+        approvalStatus: CourseApprovalStatus.PENDING_REVIEW,
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/publish`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_MUST_BE_APPROVED_FIRST');
     });
 
     it('POST /api/v1/courses/:id/publish should reject cross-instructor attempt with 403 Forbidden', async () => {
@@ -635,7 +674,73 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
       expect(response.body.success).toBe(false);
     });
 
-    it('POST /api/v1/courses/:id/unpublish should revert course to DRAFT', async () => {
+    it('POST /api/v1/courses/:id/publish should reject publishing a course with 0 modules (COURSE_EMPTY_MODULES)', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue({
+        ...sampleCourse,
+        publicationStatus: PublicationStatus.DRAFT,
+        approvalStatus: CourseApprovalStatus.APPROVED,
+      });
+      (prisma.module.count as any).mockResolvedValue(0);
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/publish`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_EMPTY_MODULES');
+      expect(response.body.error.message).toContain('at least one module');
+
+      // Reset mock
+      (prisma.module.count as any).mockResolvedValue(1);
+    });
+
+    it('POST /api/v1/courses/:id/publish should reject publishing a course with 0 lessons (COURSE_EMPTY_LESSONS)', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue({
+        ...sampleCourse,
+        publicationStatus: PublicationStatus.DRAFT,
+        approvalStatus: CourseApprovalStatus.APPROVED,
+      });
+      (prisma.module.count as any).mockResolvedValue(1);
+      (prisma.lesson.count as any).mockResolvedValue(0);
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/publish`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_EMPTY_LESSONS');
+      expect(response.body.error.message).toContain('at least one lesson');
+
+      // Reset mock
+      (prisma.lesson.count as any).mockResolvedValue(1);
+    });
+
+    it('PATCH /api/v1/courses/:id should reject transitioning to PUBLISHED if course has 0 modules', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue({
+        ...sampleCourse,
+        publicationStatus: PublicationStatus.DRAFT,
+        approvalStatus: CourseApprovalStatus.APPROVED,
+      });
+      (prisma.module.count as any).mockResolvedValue(0);
+
+      const response = await request(app)
+        .patch(`/api/v1/courses/${sampleCourse.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          publicationStatus: PublicationStatus.PUBLISHED,
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_EMPTY_MODULES');
+
+      // Reset mock
+      (prisma.module.count as any).mockResolvedValue(1);
+    });
+
+    it('POST /api/v1/courses/:id/unpublish should allow ADMIN to revert course to DRAFT', async () => {
       (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
       (prisma.course.update as any).mockResolvedValue({
         ...sampleCourse,
@@ -644,14 +749,14 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
 
       const response = await request(app)
         .post(`/api/v1/courses/${sampleCourse.id}/unpublish`)
-        .set('Authorization', `Bearer ${instructorToken}`);
+        .set('Authorization', `Bearer ${adminToken}`);
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.data.course.publicationStatus).toBe(PublicationStatus.DRAFT);
     });
 
-    it('POST /api/v1/courses/:id/archive should archive course', async () => {
+    it('POST /api/v1/courses/:id/archive should allow ADMIN to archive course', async () => {
       (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
       (prisma.course.update as any).mockResolvedValue({
         ...sampleCourse,
@@ -660,7 +765,7 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
 
       const response = await request(app)
         .post(`/api/v1/courses/${sampleCourse.id}/archive`)
-        .set('Authorization', `Bearer ${instructorToken}`);
+        .set('Authorization', `Bearer ${adminToken}`);
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
@@ -689,6 +794,19 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.data.id).toBe(sampleCourse.id);
+    });
+
+    it('DELETE /api/v1/courses/:id should reject deletion when course has active enrollments', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.enrollment.count as any).mockResolvedValueOnce(3);
+
+      const response = await request(app)
+        .delete(`/api/v1/courses/${sampleCourse.id}`)
+        .set('Authorization', `Bearer ${instructorToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_HAS_ENROLLMENTS');
     });
 
     it('GET /api/courses should support non-versioned catalogue route identically', async () => {
@@ -1045,6 +1163,132 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
 
       expect(response.status).toBe(409);
       expect(response.body.error.code).toBe('ALREADY_ENROLLED');
+    });
+
+    it('POST /api/v1/courses/:courseId/enroll should reject enrollment if user account is suspended', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      const suspendedStudent = {
+        ...studentUser,
+        id: validUUID1,
+        accountStatus: AccountStatus.SUSPENDED,
+      };
+      (prisma.user.findUnique as any).mockImplementation(({ where }: { where: { id: string } }) => {
+        if (where.id === suspendedStudent.id) return Promise.resolve(suspendedStudent);
+        if (where.id === adminUser.id) return Promise.resolve(adminUser);
+        return Promise.resolve(studentUser);
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/enroll`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ userId: suspendedStudent.id });
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('ACCOUNT_INACTIVE');
+    });
+
+    it('POST /api/v1/courses/:courseId/drop should successfully withdraw student from active course', async () => {
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+        course: { id: sampleCourse.id, title: sampleCourse.title },
+      });
+      (prisma.enrollment.update as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.DROPPED,
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/drop`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.enrollment.status).toBe(EnrollmentStatus.DROPPED);
+    });
+
+    it('POST /api/v1/courses/:courseId/drop should reject withdrawing from a completed course', async () => {
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.COMPLETED,
+        course: { id: sampleCourse.id, title: sampleCourse.title },
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/drop`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_ALREADY_COMPLETED');
+    });
+
+    it('POST /api/v1/courses/:courseId/drop should reject withdrawing from an already dropped course', async () => {
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.DROPPED,
+        course: { id: sampleCourse.id, title: sampleCourse.title },
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/drop`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('ALREADY_DROPPED');
+    });
+
+    it('POST /api/v1/courses/:courseId/enroll should reactivate a DROPPED enrollment back to ACTIVE', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.DROPPED,
+      });
+      (prisma.enrollment.update as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+        enrolledAt: new Date(),
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/enroll`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.enrollment.status).toBe(EnrollmentStatus.ACTIVE);
+    });
+
+    it('POST /api/v1/courses/:courseId/enroll should reject re-enrolling in a COMPLETED course', async () => {
+      (prisma.course.findUnique as any).mockResolvedValue(sampleCourse);
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-existing',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.COMPLETED,
+      });
+
+      const response = await request(app)
+        .post(`/api/v1/courses/${sampleCourse.id}/enroll`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error.code).toBe('COURSE_ALREADY_COMPLETED');
     });
 
     it('POST /api/v1/courses/:courseId/lessons/:lessonId/complete should record progress and complete course', async () => {
@@ -1443,6 +1687,43 @@ describe('Course, Curriculum & Enrollment API Suite', () => {
       expect(response.status).toBe(200);
       expect(response.headers['content-type']).toBe('application/pdf');
     });
+
+    it('storageService should persist metadata to disk sidecar and survive in-memory cache clearing / server restart', async () => {
+      // 1. Verify file was saved in previous test and has an ID
+      expect(uploadedFileId).toBeTruthy();
+
+      // 2. Clear in-memory cache to simulate server restart / process recycle
+      storageService.clearMemoryCache?.();
+
+      // 3. getFile should rehydrate from disk sidecar (.meta.json)
+      const retrieved = await storageService.getFile(uploadedFileId);
+      expect(retrieved).not.toBeNull();
+      expect(retrieved?.metadata.fileId).toBe(uploadedFileId);
+      expect(retrieved?.metadata.mimeType).toBe('application/pdf');
+      expect(retrieved?.buffer.toString()).toContain('%PDF-1.4 Mock PDF Content');
+
+      // 4. Downloading via HTTP endpoint should succeed even after memory purge
+      (prisma.enrollment.findUnique as any).mockResolvedValue({
+        id: 'enroll-1',
+        userId: studentUser.id,
+        courseId: sampleCourse.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+
+      const httpRes = await request(app)
+        .get(`/api/v1/uploads/files/${uploadedFileId}/download`)
+        .set('Authorization', `Bearer ${studentToken}`);
+
+      expect(httpRes.status).toBe(200);
+      expect(httpRes.headers['content-type']).toBe('application/pdf');
+
+      // 5. Cleanup: deleteFile should remove both physical asset and sidecar file
+      const deleted = await storageService.deleteFile(uploadedFileId);
+      expect(deleted).toBe(true);
+      const postDelete = await storageService.getFile(uploadedFileId);
+      expect(postDelete).toBeNull();
+    });
   });
 });
+
 
